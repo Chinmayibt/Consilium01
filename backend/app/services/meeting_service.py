@@ -1,6 +1,9 @@
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+from app.core.logging import get_logger
 
 from beanie import PydanticObjectId
 from fastapi import HTTPException, UploadFile, status
@@ -25,6 +28,8 @@ from app.schemas import (
 )
 from app.core.websocket_manager import ws_manager
 from app.services.permissions import get_workspace_or_404, require_workspace_lead, require_workspace_member
+
+logger = get_logger(__name__)
 
 
 def _avatar_url(seed: str) -> str:
@@ -207,13 +212,20 @@ class MeetingService:
         meeting.updated_at = now
         await meeting.save()
 
-        try:
-            from app.workers.tasks.extraction import process_meeting_artifacts
-            process_meeting_artifacts.delay(str(meeting.id))
-        except Exception:
-            await self._process_artifacts_sync(meeting_id)
+        self._schedule_artifact_processing(meeting_id)
 
         return await _meeting_response(meeting)
+
+    def _schedule_artifact_processing(self, meeting_id: str) -> None:
+        async def _run() -> None:
+            logger.info("Processing meeting artifacts", extra={"meeting_id": meeting_id})
+            try:
+                await self._process_artifacts_sync(meeting_id)
+                logger.info("Meeting artifacts processed", extra={"meeting_id": meeting_id})
+            except Exception:
+                logger.exception("Meeting artifact processing failed", extra={"meeting_id": meeting_id})
+
+        asyncio.create_task(_run())
 
     async def _process_artifacts_sync(self, meeting_id: str) -> None:
         from app.workers.tasks.extraction import _process_meeting_artifacts
@@ -243,11 +255,7 @@ class MeetingService:
         meeting.ended_at = datetime.now(timezone.utc)
         meeting.updated_at = datetime.now(timezone.utc)
         await meeting.save()
-        try:
-            from app.workers.tasks.extraction import process_meeting_artifacts
-            process_meeting_artifacts.delay(str(meeting.id))
-        except Exception:
-            await self._process_artifacts_sync(meeting_id)
+        self._schedule_artifact_processing(meeting_id)
         return await _meeting_response(meeting)
 
     async def _upsert_attendee(self, meeting: Meeting, user_id: PydanticObjectId) -> None:
@@ -347,7 +355,6 @@ class MeetingService:
             {"type": "transcript_chunk", "chunk": legacy},
             {
                 "type": "transcript",
-                "speaker": chunk.speaker or "Speaker",
                 "text": chunk.text,
                 "timestamp": chunk.timestamp.isoformat(),
             },

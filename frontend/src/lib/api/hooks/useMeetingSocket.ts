@@ -36,7 +36,7 @@ export function useMeetingSocket(meetingId: string, enabled: boolean) {
           } else if (data.type === "transcript" && data.text) {
             setLines((prev) => [
               ...prev,
-              { speaker: String(data.speaker ?? "Speaker"), text: String(data.text), t: prev.length * 2 },
+              { speaker: "", text: String(data.text), t: prev.length * 2 },
             ]);
           } else if (data.type === "meeting_status") {
             qc.invalidateQueries({ queryKey: ["meeting", meetingId] });

@@ -17,7 +17,7 @@ import { Mic, ListTodo, Bot, Check, Shield, Zap } from "lucide-react";
 export const Route = createFileRoute("/auth")({ component: AuthPage });
 
 const VALUE_PROPS = [
-  { icon: Mic, title: "Live transcription", desc: "Speaker-labeled, searchable forever." },
+  { icon: Mic, title: "Live transcription", desc: "Real-time, searchable forever." },
   { icon: ListTodo, title: "AI task extraction", desc: "Action items on Kanban before the call ends." },
   { icon: Bot, title: "Agentic PM", desc: "Planning, monitoring, and requirements agents." },
 ];

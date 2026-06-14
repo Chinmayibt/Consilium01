@@ -56,6 +56,8 @@ export async function leaveAttendance(meetingId: string): Promise<Meeting> {
 }
 
 export async function getTranscript(meetingId: string): Promise<TranscriptLine[]> {
-  const data = await apiFetch<{ items: Record<string, unknown>[] }>(`/meetings/${meetingId}/transcript`);
+  const data = await apiFetch<{ items: Record<string, unknown>[] }>(
+    `/meetings/${meetingId}/transcript?page_size=200`,
+  );
   return (data.items ?? []).map((c, i) => mapTranscriptChunk(c, i));
 }

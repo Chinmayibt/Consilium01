@@ -83,12 +83,12 @@ async def test_attendance_join_leave(client: AsyncClient, auth_headers: dict) ->
 
 
 @pytest.mark.asyncio
-async def test_transcript_chunk_speaker(client: AsyncClient, auth_headers: dict) -> None:
+async def test_transcript_chunk_append(client: AsyncClient, auth_headers: dict) -> None:
     ws = await client.post("/api/workspaces", json={"name": "Transcript WS"}, headers=auth_headers)
     ws_id = ws.json()["id"]
     create = await client.post(
         f"/api/workspaces/{ws_id}/meetings",
-        json={"title": "Speaker test"},
+        json={"title": "Transcript test"},
         headers=auth_headers,
     )
     meeting_id = create.json()["id"]
@@ -98,12 +98,54 @@ async def test_transcript_chunk_speaker(client: AsyncClient, auth_headers: dict)
 
     chunk, _ = await meeting_service.append_transcript_chunk(
         meeting_id,
-        {"text": "Hello team", "speaker": "Test User"},
+        {"text": "Hello team, we need to ship the dashboard by Friday."},
     )
-    assert chunk.speaker == "Test User"
+    assert chunk.text == "Hello team, we need to ship the dashboard by Friday."
+    assert chunk.speaker is None
 
     transcript = await client.get(f"/api/meetings/{meeting_id}/transcript", headers=auth_headers)
     assert transcript.status_code == 200
     items = transcript.json()["items"]
     assert len(items) == 1
-    assert items[0]["speaker"] == "Test User"
+    assert items[0]["text"] == "Hello team, we need to ship the dashboard by Friday."
+
+
+@pytest.mark.asyncio
+async def test_process_meeting_artifacts_generates_summary_and_tasks(
+    client: AsyncClient, auth_headers: dict
+) -> None:
+    ws = await client.post("/api/workspaces", json={"name": "Artifacts WS"}, headers=auth_headers)
+    ws_id = ws.json()["id"]
+    create = await client.post(
+        f"/api/workspaces/{ws_id}/meetings",
+        json={"title": "Planning"},
+        headers=auth_headers,
+    )
+    meeting_id = create.json()["id"]
+    await client.post(f"/api/meetings/{meeting_id}/start", headers=auth_headers)
+
+    from app.services.meeting_service import meeting_service
+    from app.workers.tasks.extraction import _process_meeting_artifacts
+
+    await meeting_service.append_transcript_chunk(
+        meeting_id,
+        {"text": "Alice will update the API documentation by next Tuesday."},
+    )
+    await meeting_service.append_transcript_chunk(
+        meeting_id,
+        {"text": "Bob agreed to review the pull request before end of day."},
+    )
+
+    result = await _process_meeting_artifacts(meeting_id)
+    assert result["tasks_created"] >= 1
+
+    summary = await client.get(f"/api/meetings/{meeting_id}/summary", headers=auth_headers)
+    assert summary.status_code == 200
+    body = summary.json()
+    assert body["summary"]
+    assert len(body["action_items"]) >= 1
+
+    tasks = await client.get(f"/api/workspaces/{ws_id}/tasks", headers=auth_headers)
+    assert tasks.status_code == 200
+    meeting_tasks = [t for t in tasks.json() if t.get("meeting_id") == meeting_id]
+    assert len(meeting_tasks) >= 1

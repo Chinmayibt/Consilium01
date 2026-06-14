@@ -185,10 +185,17 @@ export function mapRisk(raw: Record<string, unknown>): Risk {
 }
 
 export function mapTranscriptChunk(chunk: Record<string, unknown>, index: number): TranscriptLine {
-  const speaker = chunk.speaker ?? chunk.speaker_label ?? "Speaker";
+  const speaker = chunk.speaker ?? chunk.speaker_label ?? "";
   return {
     speaker: String(speaker),
     text: String(chunk.text),
     t: Number(chunk.audio_offset_ms ?? index * 6) / 1000,
   };
+}
+
+export function formatTranscriptText(lines: TranscriptLine[]): string {
+  return lines
+    .map((line) => line.text.trim())
+    .filter(Boolean)
+    .join(" ");
 }

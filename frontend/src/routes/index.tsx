@@ -29,7 +29,7 @@ export const Route = createFileRoute("/")({
 });
 
 const FEATURES = [
-  { icon: Mic, title: "Live Transcription", desc: "Speaker-labeled, real-time. Searchable forever." },
+  { icon: Mic, title: "Live Transcription", desc: "Real-time transcription. Searchable forever." },
   { icon: ListTodo, title: "AI Task Extraction", desc: "Action items appear on your Kanban before the call ends." },
   { icon: GitBranch, title: "GitHub Sync", desc: "Two-way bridge between meetings, tasks, and pull requests." },
   { icon: Bot, title: "Agentic PM", desc: "Planning, Monitoring, and Requirements agents work for you." },
@@ -50,7 +50,7 @@ const TESTIMONIALS = [
 ];
 
 const HOW_IT_WORKS = [
-  { step: "01", title: "Record your meeting", desc: "Join via Jitsi or upload a recording. Consilium transcribes with speaker labels in real time." },
+  { step: "01", title: "Record your meeting", desc: "Join via Jitsi or upload a recording. Consilium transcribes in real time." },
   { step: "02", title: "AI extracts the work", desc: "Planning Agent pulls action items, decisions, and risks before the call ends." },
   { step: "03", title: "Ship on Kanban", desc: "Tasks land on your board with assignees, priorities, and GitHub PR links — ready to move." },
 ];

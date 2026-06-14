@@ -19,6 +19,7 @@ import { getAccessToken, formatApiError } from "@/lib/api/client";
 import { startDesktopAgent, stopDesktopAgent, DAEMON_START_CMD } from "@/lib/desktopAgent";
 import { sendCopilotMessage } from "@/lib/api/services/copilot";
 import { ArrowLeft, ExternalLink, Loader2, Send, Sparkles, Square } from "lucide-react";
+import { formatTranscriptText } from "@/lib/api/mappers";
 import { safeFormatDate } from "@/lib/safe-dates";
 
 export const Route = createFileRoute("/business/manager/workspaces/$workspaceId/meeting/$meetingId")({ component: Page });
@@ -43,6 +44,7 @@ function Page() {
 
   const visibleLines =
     isActive && wsLines.length >= staticTranscript.length ? wsLines : staticTranscript;
+  const transcriptText = formatTranscriptText(visibleLines);
 
   useEffect(() => {
     if (staticTranscript.length) setLines(staticTranscript);
@@ -50,7 +52,7 @@ function Page() {
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [visibleLines]);
+  }, [transcriptText]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -207,21 +209,12 @@ function Page() {
               <div className="mb-3 text-xs text-muted-foreground">
                 {isActive ? (connected ? "Listening…" : "Connecting…") : "Recorded transcript"}
               </div>
-              <div ref={scrollRef} className="max-h-[420px] space-y-3 overflow-y-auto rounded-xl bg-muted/30 p-4">
-                {visibleLines.map((l, i) => (
-                  <div key={i} className="flex gap-3 animate-fade-in">
-                    <div className="h-8 w-8 shrink-0 rounded-full gradient-primary text-xs font-bold text-white grid place-items-center">
-                      {(l.speaker || "?")[0]}
-                    </div>
-                    <div>
-                      {l.speaker && l.speaker !== "Speaker" && (
-                        <div className="text-[11px] font-semibold text-muted-foreground">{l.speaker}</div>
-                      )}
-                      <div className="text-sm">{l.text}</div>
-                    </div>
-                  </div>
-                ))}
-                {visibleLines.length === 0 && <p className="text-sm text-muted-foreground">No transcript yet.</p>}
+              <div ref={scrollRef} className="max-h-[420px] overflow-y-auto rounded-xl bg-muted/30 p-4">
+                {transcriptText ? (
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed">{transcriptText}</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">No transcript yet.</p>
+                )}
               </div>
             </TabsContent>
             <TabsContent value="summary">

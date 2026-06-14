@@ -11,6 +11,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useMeeting, useTranscript } from "@/lib/api/hooks/useMeetings";
 import { useMeetingAttendance } from "@/lib/api/hooks/useMeetingAttendance";
 import { useMeetingSocket } from "@/lib/api/hooks/useMeetingSocket";
+import { formatTranscriptText } from "@/lib/api/mappers";
 import { format } from "date-fns";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 
@@ -30,6 +31,7 @@ function Page() {
 
   const visibleLines =
     isActive && wsLines.length >= staticTranscript.length ? wsLines : staticTranscript;
+  const transcriptText = formatTranscriptText(visibleLines);
 
   useEffect(() => {
     if (staticTranscript.length) setLines(staticTranscript);
@@ -43,7 +45,7 @@ function Page() {
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [visibleLines]);
+  }, [transcriptText]);
 
   if (isLoading || !meeting) {
     return (
@@ -95,21 +97,12 @@ function Page() {
             <div className="mb-3 text-xs text-muted-foreground">
               {isActive ? (connected ? "Live transcript" : "Connecting…") : "Recorded transcript"}
             </div>
-            <div ref={scrollRef} className="max-h-[420px] space-y-3 overflow-y-auto rounded-xl bg-muted/30 p-4">
-              {visibleLines.map((l, i) => (
-                <div key={i} className="flex gap-3">
-                  <div className="h-8 w-8 shrink-0 rounded-full gradient-primary text-xs font-bold text-white grid place-items-center">
-                    {(l.speaker || "?")[0]}
-                  </div>
-                  <div>
-                    {l.speaker && l.speaker !== "Speaker" && (
-                      <div className="text-[11px] font-semibold text-muted-foreground">{l.speaker}</div>
-                    )}
-                    <div className="text-sm">{l.text}</div>
-                  </div>
-                </div>
-              ))}
-              {visibleLines.length === 0 && <p className="text-sm text-muted-foreground">No transcript available.</p>}
+            <div ref={scrollRef} className="max-h-[420px] overflow-y-auto rounded-xl bg-muted/30 p-4">
+              {transcriptText ? (
+                <p className="whitespace-pre-wrap text-sm leading-relaxed">{transcriptText}</p>
+              ) : (
+                <p className="text-sm text-muted-foreground">No transcript available.</p>
+              )}
             </div>
           </TabsContent>
           <TabsContent value="summary">

@@ -124,8 +124,6 @@ def create_app() -> FastAPI:
                         )
                 elif msg_type == "transcript_chunk":
                     chunk_data = dict(data.get("chunk", {}))
-                    if not chunk_data.get("speaker") and not chunk_data.get("speaker_label"):
-                        chunk_data["speaker"] = user.name
                     chunk, went_live = await meeting_service.append_transcript_chunk(
                         meeting_id, chunk_data
                     )

@@ -3,7 +3,10 @@ from datetime import datetime, timezone
 
 from beanie import PydanticObjectId
 
+from app.core.logging import get_logger
 from app.workers.celery_app import celery_app
+
+logger = get_logger(__name__)
 
 
 async def _init_db():
@@ -24,6 +27,55 @@ def _run_async(coro):
         loop.close()
 
 
+def _fallback_summary_from_transcript(transcript: str) -> dict:
+    lines = [line.strip() for line in transcript.split("\n") if line.strip()]
+    preview = " ".join(lines[:3])[:500]
+    return {
+        "summary": preview or "Meeting ended. No transcript content to summarize.",
+        "action_items": lines[:3],
+        "key_decisions": [],
+    }
+
+
+def _parse_confidence(value: object) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        lowered = value.lower()
+        if lowered in {"high", "medium", "low"}:
+            return {"high": 0.9, "medium": 0.6, "low": 0.3}[lowered]
+        try:
+            return float(value)
+        except ValueError:
+            return 0.5
+    return 0.5
+
+
+def _fallback_tasks_from_transcript(transcript: str, action_items: list | None = None) -> list:
+    if action_items:
+        return [
+            {
+                "title": item,
+                "description": item,
+                "status": "To Do",
+                "confidence": 0.5,
+                "evidence": item,
+            }
+            for item in action_items[:5]
+        ]
+    lines = [line.strip() for line in transcript.split("\n") if len(line.strip()) > 10]
+    return [
+        {
+            "title": line[:80],
+            "description": line,
+            "status": "To Do",
+            "confidence": 0.4,
+            "evidence": line,
+        }
+        for line in lines[:5]
+    ]
+
+
 async def _process_meeting_artifacts(meeting_id: str) -> dict:
     """Generate summary, decisions, action items, and tasks from transcript_chunks."""
     await _init_db()
@@ -38,15 +90,19 @@ async def _process_meeting_artifacts(meeting_id: str) -> dict:
     transcript = meeting.full_transcript()
     if transcript:
         llm = GroqLLMService()
+        summary_data = _fallback_summary_from_transcript(transcript)
         try:
-            summary = await llm.summarize_meeting(transcript)
-            meeting.summary = summary.get("summary")
-            meeting.action_items = summary.get("action_items", [])
-            meeting.key_decisions = summary.get("key_decisions", [])
-            meeting.updated_at = datetime.now(timezone.utc)
-            await meeting.save()
+            summary_data = await llm.summarize_meeting(transcript)
         except GroqUnavailableError:
-            pass
+            logger.info("Groq unavailable; using fallback summary", extra={"meeting_id": meeting_id})
+        except Exception:
+            logger.exception("Summary generation failed; using fallback", extra={"meeting_id": meeting_id})
+
+        meeting.summary = summary_data.get("summary") or _fallback_summary_from_transcript(transcript)["summary"]
+        meeting.action_items = summary_data.get("action_items", [])
+        meeting.key_decisions = summary_data.get("key_decisions", [])
+        meeting.updated_at = datetime.now(timezone.utc)
+        await meeting.save()
 
     created = await _extract_tasks_for_meeting(meeting_id)
     moved = await _move_tasks_for_meeting(meeting_id)
@@ -87,16 +143,14 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
     try:
         extracted = await llm.extract_tasks(transcript, context)
     except GroqUnavailableError:
-        extracted = [
-            {
-                "title": item,
-                "description": item,
-                "status": "To Do",
-                "confidence": 0.5,
-                "evidence": item,
-            }
-            for item in (meeting.action_items or [])[:5]
-        ]
+        logger.info("Groq unavailable; using fallback task extraction", extra={"meeting_id": meeting_id})
+        extracted = _fallback_tasks_from_transcript(transcript, meeting.action_items)
+    except Exception:
+        logger.exception("Task extraction failed; using fallback", extra={"meeting_id": meeting_id})
+        extracted = _fallback_tasks_from_transcript(transcript, meeting.action_items)
+
+    if not extracted:
+        extracted = _fallback_tasks_from_transcript(transcript, meeting.action_items)
 
     created = 0
     for item in extracted:
@@ -114,7 +168,7 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
             except ValueError:
                 pass
             existing.evidence = item.get("evidence")
-            existing.confidence = item.get("confidence", 0.5)
+            existing.confidence = _parse_confidence(item.get("confidence", 0.5))
             existing.updated_at = datetime.now(timezone.utc)
             await existing.save()
             continue
@@ -147,7 +201,7 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
             status=task_status,
             task_key=key,
             is_auto_generated=True,
-            confidence=item.get("confidence", 0.5),
+            confidence=_parse_confidence(item.get("confidence", 0.5)),
             evidence=item.get("evidence"),
         )
         await task.insert()
