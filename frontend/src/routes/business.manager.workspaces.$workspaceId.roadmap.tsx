@@ -1,0 +1,55 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/PageHeader";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import { MOCK_ROADMAP } from "@/lib/mock";
+import { CheckCircle2, Circle, Clock } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/business/manager/workspaces/$workspaceId/roadmap")({ component: Page });
+
+const MILESTONE_STATUS = {
+  done: "bg-success/15 text-success border-success/30",
+  active: "bg-primary/15 text-primary border-primary/30",
+  planned: "bg-muted text-muted-foreground",
+};
+
+function Page() {
+  const { workspaceId } = Route.useParams();
+  return (
+    <DashboardLayout role="manager" workspaceId={workspaceId}>
+      <PageHeader title="Roadmap" description="From now to the horizon." />
+      <div className="relative space-y-4 pl-8">
+        <div className="absolute left-3 top-2 bottom-2 w-0.5 bg-gradient-to-b from-primary via-secondary to-border" />
+        {MOCK_ROADMAP.map((p) => {
+          const Icon = p.status === "done" ? CheckCircle2 : p.status === "active" ? Clock : Circle;
+          return (
+            <Card key={p.id} className="glass-card relative p-5">
+              <div className="absolute -left-[26px] top-5 flex h-6 w-6 items-center justify-center rounded-full bg-background">
+                <Icon size={20} className={p.status === "done" ? "text-success" : p.status === "active" ? "text-primary animate-pulse" : "text-muted-foreground"} />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold">{p.name}</h3>
+                <Badge variant="outline" className="rounded-full">{p.q}</Badge>
+              </div>
+              <div className="mt-3 flex items-center gap-3">
+                <Progress value={p.progress} className="h-2 flex-1" />
+                <span className="text-xs font-medium text-muted-foreground">{p.progress}%</span>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {p.milestones.map((m) => (
+                  <Badge key={m.name} variant="outline" className={cn("rounded-full gap-1", MILESTONE_STATUS[m.status])}>
+                    {m.name}
+                    {m.taskCount > 0 && <span className="opacity-70">· {m.taskCount} tasks</span>}
+                  </Badge>
+                ))}
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+    </DashboardLayout>
+  );
+}

@@ -1,0 +1,43 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { PageHeader } from "@/components/PageHeader";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { AlertTriangle } from "lucide-react";
+import { MOCK_RISKS } from "@/lib/mock";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/business/manager/workspaces/$workspaceId/risks")({ component: Page });
+
+const SEV: Record<string, string> = {
+  high: "bg-destructive/15 text-destructive border-destructive/30",
+  medium: "bg-warning/15 text-warning border-warning/30",
+  low: "bg-muted text-muted-foreground border-border",
+};
+
+function Page() {
+  const { workspaceId } = Route.useParams();
+  const sorted = [...MOCK_RISKS].sort((a, b) => (a.severity === "high" ? -1 : 1));
+  return (
+    <DashboardLayout role="manager" workspaceId={workspaceId}>
+      <PageHeader title="Risks" description="Track blockers and slipping work. Ranked by severity." />
+      <div className="space-y-3">
+        {sorted.map((r) => (
+          <Card key={r.id} className="glass-card p-5">
+            <div className="flex items-start gap-3">
+              <div className={cn("flex h-10 w-10 items-center justify-center rounded-xl", SEV[r.severity])}><AlertTriangle size={18} /></div>
+              <div className="flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-semibold">{r.title}</h3>
+                  <Badge className={cn("rounded-full capitalize", SEV[r.severity])}>{r.severity}</Badge>
+                </div>
+                <p className="mt-1 text-sm text-muted-foreground">{r.impact}</p>
+                <div className="mt-2 text-xs text-muted-foreground">Owner: <span className="font-medium text-foreground">{r.owner}</span></div>
+              </div>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </DashboardLayout>
+  );
+}
