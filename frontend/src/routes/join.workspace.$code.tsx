@@ -16,11 +16,16 @@ function Page() {
   useEffect(() => {
     if (isLoading) return;
     if (!user) { navigate({ to: "/auth" }); return; }
-    const ws = joinWorkspace(code);
-    if (ws) {
-      toast.success(`Joined ${ws.name}`);
-      navigate({ to: `/business/member/workspaces/${ws.id}/dashboard` });
-    }
+    (async () => {
+      const ws = await joinWorkspace(code);
+      if (ws) {
+        toast.success(`Joined ${ws.name}`);
+        navigate({ to: `/business/member/workspaces/${ws.id}/dashboard` });
+      } else {
+        toast.error("Invalid invite code");
+        navigate({ to: "/business/member/workspaces" });
+      }
+    })();
   }, [user, isLoading, code, joinWorkspace, navigate]);
 
   return <div className="flex min-h-screen items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>;

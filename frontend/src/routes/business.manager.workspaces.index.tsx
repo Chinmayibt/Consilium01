@@ -53,7 +53,7 @@ function Page() {
                 <AlertDialogTrigger asChild><Button variant="outline" size="sm" className="rounded-xl"><Trash2 size={14} /> Delete all</Button></AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader><AlertDialogTitle>Delete all workspaces?</AlertDialogTitle><AlertDialogDescription>This cannot be undone.</AlertDialogDescription></AlertDialogHeader>
-                  <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => { deleteAll(); toast.success("All workspaces deleted"); }}>Delete</AlertDialogAction></AlertDialogFooter>
+                  <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={async () => { await deleteAll(); toast.success("All workspaces deleted"); }}>Delete</AlertDialogAction></AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
             )}
@@ -98,7 +98,7 @@ function Page() {
                     <AlertDialogTrigger asChild><Button variant="ghost" size="icon" className="rounded-xl"><Trash2 size={14} /></Button></AlertDialogTrigger>
                     <AlertDialogContent>
                       <AlertDialogHeader><AlertDialogTitle>Delete {w.name}?</AlertDialogTitle><AlertDialogDescription>All meetings, tasks and data will be lost.</AlertDialogDescription></AlertDialogHeader>
-                      <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => { deleteWorkspace(w.id); toast.success("Workspace deleted"); }}>Delete</AlertDialogAction></AlertDialogFooter>
+                      <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={async () => { await deleteWorkspace(w.id); toast.success("Workspace deleted"); }}>Delete</AlertDialogAction></AlertDialogFooter>
                     </AlertDialogContent>
                   </AlertDialog>
                 </div>
@@ -114,9 +114,9 @@ function Page() {
           <Input placeholder="Workspace name" value={name} onChange={(e) => setName(e.target.value)} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button className="gradient-primary" onClick={() => {
+            <Button className="gradient-primary" onClick={async () => {
               if (!name.trim()) return;
-              const ws = createWorkspace(name, "manager");
+              const ws = await createWorkspace(name, "manager");
               setOpen(false); setName("");
               toast.success("Workspace created");
               navigate({ to: `/business/manager/workspaces/${ws.id}/dashboard` });

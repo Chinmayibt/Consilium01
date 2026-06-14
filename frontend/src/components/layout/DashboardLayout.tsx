@@ -48,10 +48,10 @@ export function DashboardLayout({ role, workspaceId, children }: Props) {
     <div className="flex min-h-screen bg-background">
       <AppSidebar role={role} workspaceId={workspaceId} />
       <div className="flex flex-1 flex-col">
-        <TopBar />
+        <TopBar workspaceId={workspaceId} />
         <main className="flex-1 overflow-y-auto p-6 animate-fade-in">{children}</main>
       </div>
-      <Copilot />
+      <Copilot workspaceId={workspaceId} />
     </div>
   );
 }

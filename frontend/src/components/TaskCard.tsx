@@ -3,7 +3,8 @@ import { format } from "date-fns";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { PRIORITY_COLOR, type Task } from "@/lib/mock";
+import { PRIORITY_COLOR } from "@/lib/constants";
+import type { Task } from "@/lib/types";
 
 export function TaskCard({ task, onClick }: { task: Task; onClick?: () => void }) {
   const ciIcon = task.githubRef?.ci === "passing" ? CheckCircle2 : task.githubRef?.ci === "failing" ? AlertCircle : Clock;

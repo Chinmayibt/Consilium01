@@ -86,11 +86,12 @@ function Page() {
           <Input placeholder="Invite code" value={code} onChange={(e) => setCode(e.target.value)} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button className="gradient-primary" onClick={() => {
+            <Button className="gradient-primary" onClick={async () => {
               if (!code.trim()) return;
-              const ws = joinWorkspace(code);
+              const ws = await joinWorkspace(code);
               setOpen(false); setCode("");
               if (ws) { toast.success("Joined workspace"); navigate({ to: `/business/member/workspaces/${ws.id}/dashboard` }); }
+              else toast.error("Invalid invite code");
             }}>Join</Button>
           </DialogFooter>
         </DialogContent>

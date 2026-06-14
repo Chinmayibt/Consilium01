@@ -1,86 +1,106 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import type { Role, Workspace } from "./mock";
+import type { Role, Workspace } from "./types";
+import * as workspaceApi from "./api/services/workspaces";
+import { useAuth } from "./auth-context";
 
 interface WorkspaceContextValue {
   workspaces: Workspace[];
   currentWorkspace: Workspace | null;
+  isLoading: boolean;
+  refreshWorkspaces: () => Promise<void>;
   setCurrentWorkspaceById: (id: string) => void;
-  createWorkspace: (name: string, role: Role) => Workspace;
-  joinWorkspace: (code: string) => Workspace | null;
-  deleteWorkspace: (id: string) => void;
-  deleteAll: () => void;
+  createWorkspace: (name: string, role: Role) => Promise<Workspace>;
+  joinWorkspace: (code: string) => Promise<Workspace | null>;
+  deleteWorkspace: (id: string) => Promise<void>;
+  deleteAll: () => Promise<void>;
 }
 
 const Ctx = createContext<WorkspaceContextValue | null>(null);
-const STORAGE_KEY = "consilium.workspaces";
 const CURRENT_KEY = "consilium.workspace.current";
 
-const DEFAULTS: Workspace[] = [
-  { id: "ws-demo", name: "Acme Product Team", inviteCode: "ACME-7K2X", ownerId: "u-demo", memberCount: 8, role: "manager" },
-  { id: "ws-side", name: "Side Project — Helios", inviteCode: "HELIOS-99", ownerId: "u-demo", memberCount: 3, role: "manager" },
-];
-
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const refreshWorkspaces = useCallback(async () => {
+    if (!user) {
+      setWorkspaces([]);
+      setIsLoading(false);
+      return;
+    }
+    try {
+      const list = await workspaceApi.listWorkspaces();
+      setWorkspaces(list);
+    } catch {
+      setWorkspaces([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [user]);
 
   useEffect(() => {
-    try {
-      const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-      const list: Workspace[] = raw ? JSON.parse(raw) : DEFAULTS;
-      setWorkspaces(list);
-      const cur = typeof window !== "undefined" ? localStorage.getItem(CURRENT_KEY) : null;
-      setCurrentId(cur || list[0]?.id || null);
-    } catch {
-      setWorkspaces(DEFAULTS);
-    }
-  }, []);
-
-  const persist = (list: Workspace[]) => {
-    setWorkspaces(list);
-    if (typeof window !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  };
+    refreshWorkspaces();
+    const cur = typeof window !== "undefined" ? localStorage.getItem(CURRENT_KEY) : null;
+    if (cur) setCurrentId(cur);
+  }, [refreshWorkspaces]);
 
   const setCurrentWorkspaceById = useCallback((id: string) => {
     setCurrentId(id);
     if (typeof window !== "undefined") localStorage.setItem(CURRENT_KEY, id);
   }, []);
 
-  const createWorkspace: WorkspaceContextValue["createWorkspace"] = (name, role) => {
-    const ws: Workspace = {
-      id: `ws-${Date.now()}`,
-      name,
-      inviteCode: `${name.slice(0, 4).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-      ownerId: "current",
-      memberCount: 1,
-      role,
-    };
-    persist([...workspaces, ws]);
-    return ws;
+  const createWorkspace: WorkspaceContextValue["createWorkspace"] = async (name, role) => {
+    const ws = await workspaceApi.createWorkspace(name);
+    const withRole = { ...ws, role };
+    setWorkspaces((prev) => [...prev, withRole]);
+    setCurrentWorkspaceById(ws.id);
+    return withRole;
   };
 
-  const joinWorkspace: WorkspaceContextValue["joinWorkspace"] = (code) => {
-    const existing = workspaces.find((w) => w.inviteCode.toLowerCase() === code.toLowerCase());
-    if (existing) return existing;
-    const ws: Workspace = {
-      id: `ws-${Date.now()}`,
-      name: `Joined: ${code}`,
-      inviteCode: code,
-      ownerId: "other",
-      memberCount: 5,
-      role: "member",
-    };
-    persist([...workspaces, ws]);
-    return ws;
+  const joinWorkspace: WorkspaceContextValue["joinWorkspace"] = async (code) => {
+    try {
+      const ws = await workspaceApi.joinWorkspace(code);
+      setWorkspaces((prev) => {
+        if (prev.some((w) => w.id === ws.id)) return prev;
+        return [...prev, ws];
+      });
+      setCurrentWorkspaceById(ws.id);
+      return ws;
+    } catch {
+      return null;
+    }
   };
 
-  const deleteWorkspace = (id: string) => persist(workspaces.filter((w) => w.id !== id));
-  const deleteAll = () => persist([]);
+  const deleteWorkspace = async (id: string) => {
+    await workspaceApi.deleteWorkspace(id);
+    setWorkspaces((prev) => prev.filter((w) => w.id !== id));
+    if (currentId === id) setCurrentId(null);
+  };
 
-  const currentWorkspace = workspaces.find((w) => w.id === currentId) || workspaces[0] || null;
+  const deleteAll = async () => {
+    await Promise.all(workspaces.map((w) => workspaceApi.deleteWorkspace(w.id)));
+    setWorkspaces([]);
+    setCurrentId(null);
+  };
+
+  const currentWorkspace = workspaces.find((w) => w.id === currentId) ?? workspaces[0] ?? null;
 
   return (
-    <Ctx.Provider value={{ workspaces, currentWorkspace, setCurrentWorkspaceById, createWorkspace, joinWorkspace, deleteWorkspace, deleteAll }}>
+    <Ctx.Provider
+      value={{
+        workspaces,
+        currentWorkspace,
+        isLoading,
+        refreshWorkspaces,
+        setCurrentWorkspaceById,
+        createWorkspace,
+        joinWorkspace,
+        deleteWorkspace,
+        deleteAll,
+      }}
+    >
       {children}
     </Ctx.Provider>
   );

@@ -8,18 +8,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth-context";
 import { useNavigate } from "@tanstack/react-router";
-import { MOCK_MEETINGS } from "@/lib/mock";
+import { useMeetings } from "@/lib/api/hooks/useMeetings";
 
-export function TopBar() {
+export function TopBar({ workspaceId }: { workspaceId?: string }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [now, setNow] = useState(new Date());
+  const { data: meetings = [] } = useMeetings(workspaceId ?? "");
+
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
 
-  const liveMeeting = MOCK_MEETINGS.find((m) => m.status === "live");
+  const liveMeeting = meetings.find((m) => m.status === "live");
 
   return (
     <header className="glass sticky top-0 z-30 flex h-16 items-center gap-4 px-6">
@@ -49,18 +51,7 @@ export function TopBar() {
           <DropdownMenuContent align="end" className="w-72">
             <DropdownMenuLabel>Notifications</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="flex-col items-start gap-1">
-              <span className="text-sm font-medium">3 tasks extracted from Q4 Planning</span>
-              <span className="text-xs text-muted-foreground">2 min ago</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem className="flex-col items-start gap-1">
-              <span className="text-sm font-medium">PR #124 ready for review</span>
-              <span className="text-xs text-muted-foreground">12 min ago</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem className="flex-col items-start gap-1">
-              <span className="text-sm font-medium">Maya assigned a task to you</span>
-              <span className="text-xs text-muted-foreground">1h ago</span>
-            </DropdownMenuItem>
+            <DropdownMenuItem className="text-sm text-muted-foreground">No new notifications</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <DropdownMenu>

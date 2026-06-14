@@ -2,51 +2,196 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/PageHeader";
+import { MeetingInfoPanel } from "@/components/meetings/MeetingInfoPanel";
+import { MeetingAttendanceTab } from "@/components/meetings/MeetingAttendanceTab";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { StatusBadge } from "@/components/StatusBadge";
-import { MOCK_MEETINGS, MOCK_TRANSCRIPT, MOCK_TASKS } from "@/lib/mock";
 import { TaskCard } from "@/components/TaskCard";
-import { Mic, MicOff, Send, ArrowLeft, Sparkles } from "lucide-react";
-import { format } from "date-fns";
+import { useMeeting, useTranscript } from "@/lib/api/hooks/useMeetings";
+import { useMeetingMutations } from "@/lib/api/hooks/useMeetingMutations";
+import { useMeetingAttendance } from "@/lib/api/hooks/useMeetingAttendance";
+import { useMeetingSocket } from "@/lib/api/hooks/useMeetingSocket";
+import { useTasks } from "@/lib/api/hooks/useTasks";
+import { getAccessToken, formatApiError } from "@/lib/api/client";
+import { startDesktopAgent, stopDesktopAgent, DAEMON_START_CMD } from "@/lib/desktopAgent";
+import { sendCopilotMessage } from "@/lib/api/services/copilot";
+import { ArrowLeft, ExternalLink, Loader2, Send, Sparkles, Square } from "lucide-react";
+import { safeFormatDate } from "@/lib/safe-dates";
 
 export const Route = createFileRoute("/business/manager/workspaces/$workspaceId/meeting/$meetingId")({ component: Page });
 
 function Page() {
   const { workspaceId, meetingId } = Route.useParams();
-  const meeting = MOCK_MEETINGS.find((m) => m.id === meetingId) || MOCK_MEETINGS[0];
-  const tasks = MOCK_TASKS.filter((t) => t.meetingId === meetingId);
-  const [muted, setMuted] = useState(false);
+  const { data: meeting, isLoading, isError, refetch } = useMeeting(meetingId);
+  const { data: tasks = [] } = useTasks(workspaceId);
+  const { start, stop, cancel } = useMeetingMutations(workspaceId);
+  const meetingTasks = tasks.filter((t) => t.meetingId === meetingId);
+  const isLive = meeting?.status === "live";
+  const isReady = meeting?.status === "ready";
+  const isActive = isLive || isReady;
+  const { data: staticTranscript = [] } = useTranscript(meetingId, !!meeting, isActive ? 2000 : 5000);
+  const { lines: wsLines, setLines, connected } = useMeetingSocket(meetingId, isActive);
   const [q, setQ] = useState("");
-  const [visibleLines, setVisibleLines] = useState(MOCK_TRANSCRIPT.slice(0, 3));
+  const [qaLoading, setQaLoading] = useState(false);
+  const [qaReply, setQaReply] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (meeting.status !== "live") { setVisibleLines(MOCK_TRANSCRIPT); return; }
-    let i = 3;
-    const id = setInterval(() => {
-      if (i >= MOCK_TRANSCRIPT.length) { clearInterval(id); return; }
-      setVisibleLines((prev) => [...prev, MOCK_TRANSCRIPT[i]]);
-      i++;
-    }, 2200);
-    return () => clearInterval(id);
-  }, [meeting.status]);
+  useMeetingAttendance(meetingId, isActive);
 
-  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [visibleLines]);
+  const visibleLines =
+    isActive && wsLines.length >= staticTranscript.length ? wsLines : staticTranscript;
+
+  useEffect(() => {
+    if (staticTranscript.length) setLines(staticTranscript);
+  }, [staticTranscript, setLines]);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [visibleLines]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const t = setInterval(() => refetch(), 3000);
+    return () => clearInterval(t);
+  }, [isActive, refetch]);
+
+  useEffect(() => {
+    if (meeting?.status === "ended" && !meeting.summary) {
+      const t = setInterval(() => refetch(), 3000);
+      return () => clearInterval(t);
+    }
+  }, [meeting?.status, meeting?.summary, refetch]);
+
+  const onStart = async () => {
+    try {
+      const updated = await start.mutateAsync(meetingId);
+      const url = updated.meetingUrl ?? updated.jitsiUrl;
+      if (url) window.open(url, "_blank", "noopener,noreferrer");
+
+      const accessToken = getAccessToken();
+      if (accessToken) {
+        const started = await startDesktopAgent(meetingId, accessToken);
+        if (started) {
+          toast.success("Meeting started — transcribing");
+        } else {
+          toast.warning("Meeting started — start the audio daemon to transcribe", {
+            description: DAEMON_START_CMD,
+          });
+        }
+      } else {
+        toast.success("Meeting ready");
+      }
+    } catch (err) {
+      toast.error(formatApiError(err, "Could not start meeting"));
+    }
+  };
+
+  const onStop = async () => {
+    try {
+      await stop.mutateAsync(meetingId);
+      await stopDesktopAgent();
+      toast.success("Meeting ended — generating summary…");
+    } catch (err) {
+      toast.error(formatApiError(err, "Could not stop meeting"));
+    }
+  };
+
+  const onCancel = async () => {
+    try {
+      await cancel.mutateAsync(meetingId);
+      await stopDesktopAgent();
+      toast.success("Meeting cancelled");
+    } catch (err) {
+      toast.error(formatApiError(err, "Could not cancel meeting"));
+    }
+  };
+
+  const onAsk = async () => {
+    if (!q.trim() || qaLoading) return;
+    setQaLoading(true);
+    try {
+      const res = await sendCopilotMessage(workspaceId, q.trim(), meetingId);
+      setQaReply(res.content);
+      setQ("");
+    } catch (err) {
+      toast.error(formatApiError(err, "Could not get answer"));
+    } finally {
+      setQaLoading(false);
+    }
+  };
+
+  if (isError) {
+    return (
+      <DashboardLayout role="manager" workspaceId={workspaceId}>
+        <div className="p-6 text-center">
+          <p className="text-sm text-muted-foreground">Could not load this meeting.</p>
+          <Button size="sm" className="mt-3 rounded-xl" onClick={() => refetch()}>
+            Try again
+          </Button>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (isLoading || !meeting) {
+    return (
+      <DashboardLayout role="manager" workspaceId={workspaceId}>
+        <p className="text-sm text-muted-foreground p-6">Loading meeting…</p>
+      </DashboardLayout>
+    );
+  }
+
+  const url = meeting.meetingUrl ?? meeting.jitsiUrl;
 
   return (
     <DashboardLayout role="manager" workspaceId={workspaceId}>
-      <Link to={`/business/manager/workspaces/${workspaceId}/meetings`} className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <Link
+        to={`/business/manager/workspaces/${workspaceId}/meetings`}
+        className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
         <ArrowLeft size={14} /> Back to meetings
       </Link>
       <PageHeader
         title={meeting.title}
-        description={`${format(meeting.startTime, "EEE, MMM d, HH:mm")}${meeting.duration ? ` · ${meeting.duration} min` : ""}`}
-        actions={<StatusBadge status={meeting.status} />}
+        description={`${safeFormatDate(meeting.startTime, "EEE, MMM d, HH:mm")}${meeting.duration ? ` · ${Math.round(meeting.duration / 60)} min` : ""}`}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={meeting.status} />
+            {url && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-xl"
+                onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+              >
+                <ExternalLink size={14} /> Join
+              </Button>
+            )}
+            {meeting.status === "scheduled" && (
+              <Button size="sm" className="gradient-primary rounded-xl" onClick={onStart} disabled={start.isPending}>
+                {start.isPending ? <Loader2 size={14} className="animate-spin" /> : null}
+                Start meeting
+              </Button>
+            )}
+            {isReady && (
+              <Button size="sm" variant="outline" className="rounded-xl" onClick={onCancel} disabled={cancel.isPending}>
+                Cancel
+              </Button>
+            )}
+            {isLive && (
+              <Button size="sm" variant="destructive" className="rounded-xl" onClick={onStop} disabled={stop.isPending}>
+                <Square size={14} /> Stop meeting
+              </Button>
+            )}
+          </div>
+        }
       />
+
+      <MeetingInfoPanel meeting={meeting} />
+
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2 glass-card p-5">
           <Tabs defaultValue="transcript">
@@ -54,64 +199,99 @@ function Page() {
               <TabsTrigger value="transcript">Transcript</TabsTrigger>
               <TabsTrigger value="summary">Summary</TabsTrigger>
               <TabsTrigger value="actions">Action items</TabsTrigger>
+              <TabsTrigger value="decisions">Decisions</TabsTrigger>
+              <TabsTrigger value="attendance">Attendance</TabsTrigger>
               <TabsTrigger value="qa">Q&A</TabsTrigger>
             </TabsList>
             <TabsContent value="transcript">
-              <div className="mb-3 flex items-center justify-between">
-                <div className="text-xs text-muted-foreground">{meeting.status === "live" ? "Listening…" : "Recorded transcript"}</div>
-                <Button size="sm" variant="outline" className="rounded-xl" onClick={() => setMuted((v) => !v)}>
-                  {muted ? <><MicOff size={14} /> Unmute</> : <><Mic size={14} /> Mute</>}
-                </Button>
+              <div className="mb-3 text-xs text-muted-foreground">
+                {isActive ? (connected ? "Listening…" : "Connecting…") : "Recorded transcript"}
               </div>
               <div ref={scrollRef} className="max-h-[420px] space-y-3 overflow-y-auto rounded-xl bg-muted/30 p-4">
                 {visibleLines.map((l, i) => (
                   <div key={i} className="flex gap-3 animate-fade-in">
-                    <div className="h-8 w-8 shrink-0 rounded-full gradient-primary text-xs font-bold text-white grid place-items-center">{l.speaker[0]}</div>
+                    <div className="h-8 w-8 shrink-0 rounded-full gradient-primary text-xs font-bold text-white grid place-items-center">
+                      {(l.speaker || "?")[0]}
+                    </div>
                     <div>
-                      <div className="text-[11px] font-semibold text-muted-foreground">{l.speaker}</div>
+                      {l.speaker && l.speaker !== "Speaker" && (
+                        <div className="text-[11px] font-semibold text-muted-foreground">{l.speaker}</div>
+                      )}
                       <div className="text-sm">{l.text}</div>
                     </div>
                   </div>
                 ))}
+                {visibleLines.length === 0 && <p className="text-sm text-muted-foreground">No transcript yet.</p>}
               </div>
             </TabsContent>
             <TabsContent value="summary">
-              <p className="text-sm leading-relaxed text-muted-foreground">{meeting.summary || "Summary will be available after the meeting ends."}</p>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {meeting.summary || "Summary will be available after the meeting ends."}
+              </p>
             </TabsContent>
             <TabsContent value="actions">
               <div className="space-y-2">
-                {tasks.length === 0 && <div className="text-sm text-muted-foreground">No action items extracted yet.</div>}
-                {tasks.map((t) => <TaskCard key={t.id} task={t} />)}
+                {(meeting.actionItems ?? []).map((item, i) => (
+                  <p key={i} className="text-sm text-muted-foreground">• {item}</p>
+                ))}
+                {meetingTasks.map((t) => <TaskCard key={t.id} task={t} />)}
+                {meetingTasks.length === 0 && !(meeting.actionItems?.length) && (
+                  <div className="text-sm text-muted-foreground">No action items extracted yet.</div>
+                )}
               </div>
             </TabsContent>
+            <TabsContent value="decisions">
+              <ul className="space-y-2">
+                {(meeting.keyDecisions ?? []).map((d, i) => (
+                  <li key={i} className="text-sm text-muted-foreground">• {d}</li>
+                ))}
+                {!(meeting.keyDecisions?.length) && (
+                  <p className="text-sm text-muted-foreground">No decisions recorded yet.</p>
+                )}
+              </ul>
+            </TabsContent>
+            <TabsContent value="attendance">
+              <MeetingAttendanceTab meeting={meeting} />
+            </TabsContent>
             <TabsContent value="qa">
-              <p className="text-sm text-muted-foreground">Ask follow-ups about decisions, owners, and timelines.</p>
+              <p className="mb-3 text-sm text-muted-foreground">Ask follow-ups about decisions, owners, and timelines.</p>
+              {qaReply && (
+                <div className="mb-3 rounded-xl bg-muted/30 p-3 text-sm">{qaReply}</div>
+              )}
+              <div className="flex gap-2">
+                <Input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="What did Leo commit to?"
+                  className="rounded-xl"
+                  onKeyDown={(e) => e.key === "Enter" && onAsk()}
+                />
+                <Button size="icon" className="gradient-primary rounded-xl" onClick={onAsk} disabled={qaLoading}>
+                  {qaLoading ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                </Button>
+              </div>
             </TabsContent>
           </Tabs>
         </Card>
-
-        <div className="space-y-6">
-          <Card className="glass-card p-5">
-            <h3 className="mb-3 font-semibold">Participants</h3>
-            <div className="space-y-2">
-              {meeting.participants.map((p) => (
-                <div key={p.id} className="flex items-center gap-2">
-                  <Avatar className="h-7 w-7"><AvatarImage src={p.avatar} /><AvatarFallback>{p.name[0]}</AvatarFallback></Avatar>
-                  <span className="text-sm">{p.name}</span>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          <Card className="glass-card p-5">
-            <h3 className="mb-1 flex items-center gap-2 font-semibold"><Sparkles size={16} className="text-primary" /> Ask about this meeting</h3>
-            <p className="mb-3 text-xs text-muted-foreground">Get instant answers, summaries, and decisions.</p>
-            <div className="flex gap-2">
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="What did Leo commit to?" className="rounded-xl" />
-              <Button size="icon" className="gradient-primary rounded-xl"><Send size={14} /></Button>
-            </div>
-          </Card>
-        </div>
+        <Card className="glass-card p-5">
+          <h3 className="mb-1 flex items-center gap-2 font-semibold">
+            <Sparkles size={16} className="text-primary" /> Ask about this meeting
+          </h3>
+          <p className="mb-3 text-xs text-muted-foreground">Get instant answers, summaries, and decisions.</p>
+          {qaReply && <p className="mb-3 text-sm text-muted-foreground">{qaReply}</p>}
+          <div className="flex gap-2">
+            <Input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="What decisions were made?"
+              className="rounded-xl"
+              onKeyDown={(e) => e.key === "Enter" && onAsk()}
+            />
+            <Button size="icon" className="gradient-primary rounded-xl" onClick={onAsk} disabled={qaLoading}>
+              <Send size={14} />
+            </Button>
+          </div>
+        </Card>
       </div>
     </DashboardLayout>
   );

@@ -1,0 +1,194 @@
+import type {
+  Document,
+  Meeting,
+  MeetingStatus,
+  Member,
+  Priority,
+  Risk,
+  RoadmapPhase,
+  Role,
+  Task,
+  TaskStatus,
+  TranscriptLine,
+  Workspace,
+} from "../types";
+import { parseApiDate } from "../safe-dates";
+
+const STATUS_TO_FRONT: Record<string, TaskStatus> = {
+  "To Do": "todo",
+  "In Progress": "in_progress",
+  "In Review": "in_review",
+  Done: "done",
+  Blockers: "blocked",
+};
+
+const STATUS_TO_BACK: Record<TaskStatus, string> = {
+  todo: "To Do",
+  in_progress: "In Progress",
+  in_review: "In Review",
+  done: "Done",
+  blocked: "Blockers",
+};
+
+export function mapTaskStatus(status: string): TaskStatus {
+  return STATUS_TO_FRONT[status] ?? "todo";
+}
+
+export function mapTaskStatusToApi(status: TaskStatus): string {
+  return STATUS_TO_BACK[status];
+}
+
+export function mapRole(role: string): Role {
+  return role === "lead" ? "manager" : "member";
+}
+
+export function mapRoleToApi(role: Role): string {
+  return role === "manager" ? "lead" : "member";
+}
+
+function avatarUrl(seed: string) {
+  return `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(seed)}`;
+}
+
+export function mapTask(raw: Record<string, unknown>): Task {
+  const git = raw.git_evidence as Record<string, unknown> | undefined;
+  let githubRef: Task["githubRef"];
+  if (git?.pr_number) {
+    const ci = String(git.ci_status ?? "unknown");
+    githubRef = {
+      repo: String(git.pr_url ?? "").split("/").slice(-2).join("/") || "repo",
+      pr: Number(git.pr_number),
+      ci: ci === "passed" ? "passing" : ci === "failed" ? "failing" : "pending",
+    };
+  }
+  return {
+    id: String(raw.id),
+    title: String(raw.title),
+    description: raw.description ? String(raw.description) : undefined,
+    status: mapTaskStatus(String(raw.status)),
+    priority: String(raw.priority ?? "medium") as Priority,
+    assignee: raw.assignee_id
+      ? {
+          id: String(raw.assignee_id),
+          name: String(raw.assignee_name ?? "Unknown"),
+          avatar: avatarUrl(String(raw.assignee_name ?? "user")),
+        }
+      : undefined,
+    dueDate: raw.due_date ? new Date(String(raw.due_date)) : undefined,
+    aiGenerated: Boolean(raw.is_auto_generated),
+    meetingId: raw.meeting_id ? String(raw.meeting_id) : undefined,
+    taskKey: raw.task_key ? String(raw.task_key) : undefined,
+    githubRef,
+  };
+}
+
+export function mapMeeting(raw: Record<string, unknown>): Meeting {
+  const start = raw.started_at ?? raw.scheduled_at ?? raw.created_at;
+  const attendees = Array.isArray(raw.attendees)
+    ? (raw.attendees as Array<Record<string, unknown>>).map((a) => ({
+        id: String(a.user_id),
+        name: String(a.name),
+        avatar: String(a.avatar ?? avatarUrl(String(a.name))),
+        joinTime: parseApiDate(a.join_time),
+        leaveTime: parseApiDate(a.leave_time),
+      }))
+    : Array.isArray(raw.participants)
+      ? (raw.participants as Array<Record<string, string>>).map((p) => ({
+          id: String(p.id),
+          name: String(p.name),
+          avatar: String(p.avatar ?? avatarUrl(p.name)),
+        }))
+      : [];
+  const url = raw.meeting_url ?? raw.video_link ?? raw.jitsi_url;
+  return {
+    id: String(raw.id),
+    title: String(raw.title),
+    description: raw.description ? String(raw.description) : undefined,
+    platform: raw.platform ? (String(raw.platform) as Meeting["platform"]) : undefined,
+    status: String(raw.status) as MeetingStatus,
+    startTime: parseApiDate(start) ?? new Date(),
+    startedAt: parseApiDate(raw.started_at),
+    endedAt: parseApiDate(raw.ended_at),
+    duration: raw.duration ? Number(raw.duration) : undefined,
+    participants: attendees,
+    meetingUrl: url ? String(url) : undefined,
+    jitsiUrl: url ? String(url) : undefined,
+    summary: raw.summary ? String(raw.summary) : undefined,
+    keyDecisions: Array.isArray(raw.key_decisions) ? (raw.key_decisions as string[]) : [],
+    actionItems: Array.isArray(raw.action_items) ? (raw.action_items as string[]) : [],
+    transcriptCount: raw.transcript_count != null ? Number(raw.transcript_count) : undefined,
+    createdBy: raw.created_by ? String(raw.created_by) : undefined,
+  };
+}
+
+export function mapWorkspace(raw: Record<string, unknown>): Workspace {
+  const members = raw.members as Array<Record<string, unknown>> | undefined;
+  const lead = members?.find((m) => m.role === "lead");
+  return {
+    id: String(raw.id),
+    name: String(raw.name),
+    inviteCode: String(raw.invite_code ?? ""),
+    ownerId: lead ? String(lead.user_id) : "",
+    memberCount: Number(raw.member_count ?? members?.length ?? 0),
+    role: mapRole(String(raw.role ?? "member")),
+  };
+}
+
+export function mapMember(raw: Record<string, unknown>): Member {
+  return {
+    id: String(raw.id ?? raw.user_id),
+    name: String(raw.name),
+    email: String(raw.email ?? ""),
+    role: String(raw.role),
+    avatar: String(raw.avatar ?? avatarUrl(String(raw.name))),
+    skills: Array.isArray(raw.skills) ? (raw.skills as string[]) : [],
+    tasksAssigned: Number(raw.tasks_assigned ?? 0),
+    tasksCompleted: Number(raw.tasks_completed ?? 0),
+  };
+}
+
+export function mapDocument(raw: Record<string, unknown>): Document {
+  return {
+    id: String(raw.id),
+    title: String(raw.title ?? raw.filename ?? "Document"),
+    type: String(raw.type ?? "brief") as Document["type"],
+    updatedAt: new Date(String(raw.updated_at ?? raw.created_at)),
+    author: String(raw.author ?? raw.uploaded_by ?? "Unknown"),
+    size: String(raw.size ?? "0 KB"),
+  };
+}
+
+export function mapRoadmapPhase(raw: Record<string, unknown>): RoadmapPhase {
+  const milestones = (raw.milestones as Array<Record<string, unknown>> | undefined) ?? [];
+  return {
+    id: String(raw.id),
+    name: String(raw.name),
+    status: String(raw.status) as RoadmapPhase["status"],
+    q: String(raw.q),
+    progress: Number(raw.progress ?? 0),
+    milestones: milestones.map((m) => ({
+      name: String(m.name),
+      status: String(m.status) as "done" | "active" | "planned",
+      taskCount: Number(m.task_count ?? m.taskCount ?? 0),
+    })),
+  };
+}
+
+export function mapRisk(raw: Record<string, unknown>): Risk {
+  return {
+    id: String(raw.id),
+    title: String(raw.title),
+    severity: String(raw.severity) as Risk["severity"],
+    owner: String(raw.owner),
+    impact: String(raw.impact),
+  };
+}
+
+export function mapTranscriptChunk(chunk: Record<string, unknown>, index: number): TranscriptLine {
+  const speaker = chunk.speaker ?? chunk.speaker_label ?? "Speaker";
+  return {
+    speaker: String(speaker),
+    text: String(chunk.text),
+    t: Number(chunk.audio_offset_ms ?? index * 6) / 1000,
+  };
+}

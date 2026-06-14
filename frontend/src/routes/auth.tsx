@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Logo } from "@/components/brand/Logo";
 import { useAuth } from "@/lib/auth-context";
-import { AVATAR_OPTIONS } from "@/lib/mock";
+import { formatApiError } from "@/lib/api/client";
+import { AVATAR_OPTIONS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { Mic, ListTodo, Bot, Check, Shield, Zap } from "lucide-react";
@@ -26,6 +27,8 @@ const TRUST_BADGES = [
   { icon: Shield, text: "SOC 2 in progress" },
   { icon: Zap, text: "5-min setup" },
 ];
+
+const MIN_PASSWORD_LENGTH = 8;
 
 function AuthPage() {
   const { login, register } = useAuth();
@@ -48,18 +51,25 @@ function AuthPage() {
     if (!email || !password) return;
     setBusy(true);
     try { await login(email, password); toast.success("Welcome back"); navigate({ to: "/business" }); }
-    catch { toast.error("Invalid credentials"); } finally { setBusy(false); }
+    catch (err) { toast.error(formatApiError(err, "Invalid credentials")); } finally { setBusy(false); }
   };
 
   const onSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !rEmail || !rPassword) return;
+    if (rPassword.length < MIN_PASSWORD_LENGTH) {
+      toast.error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      return;
+    }
     setBusy(true);
     try {
       await register({ name, email: rEmail, password: rPassword, role, skills: skills.split(",").map((s) => s.trim()).filter(Boolean), avatar });
       toast.success("Account created");
       navigate({ to: "/business" });
-    } catch { toast.error("Could not create account"); } finally { setBusy(false); }
+    } catch (err) {
+      const msg = formatApiError(err, "Could not create account");
+      toast.error(msg.includes("already registered") ? `${msg}. Try signing in instead.` : msg);
+    } finally { setBusy(false); }
   };
 
   return (
@@ -113,7 +123,15 @@ function AuthPage() {
                     </div>
                     <div className="space-y-1.5">
                       <Label>Password</Label>
-                      <Input type="password" required value={rPassword} onChange={(e) => setRPassword(e.target.value)} />
+                      <Input
+                        type="password"
+                        required
+                        minLength={MIN_PASSWORD_LENGTH}
+                        value={rPassword}
+                        onChange={(e) => setRPassword(e.target.value)}
+                        autoComplete="new-password"
+                      />
+                      <p className="text-xs text-muted-foreground">At least {MIN_PASSWORD_LENGTH} characters</p>
                     </div>
                     <div className="space-y-1.5">
                       <Label>Role</Label>

@@ -36,6 +36,20 @@ frontend/.nitro
 .wrangler/
 .dev.vars
 
+# Environment secrets (never commit)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

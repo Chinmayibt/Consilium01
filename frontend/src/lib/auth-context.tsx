@@ -1,14 +1,16 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { AVATAR_OPTIONS, type Role } from "./mock";
+import type { Role } from "./types";
+import {
+  fetchMe,
+  loadStoredUser,
+  loginApi,
+  logoutApi,
+  registerApi,
+  storeUser,
+  type AuthUser,
+} from "./api/services/auth";
 
-export interface AuthUser {
-  id: string;
-  name: string;
-  email: string;
-  role: Role | null;
-  avatar: string;
-  skills: string[];
-}
+export type { AuthUser };
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -20,62 +22,42 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-const STORAGE_KEY = "consilium.auth.user";
-const TOKEN_KEY = "consilium.auth.token";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    try {
-      const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
-      if (raw) setUser(JSON.parse(raw));
-    } catch {}
-    setIsLoading(false);
+    (async () => {
+      const stored = loadStoredUser();
+      if (stored) setUser(stored);
+      const me = await fetchMe();
+      if (me) setUser(me);
+      setIsLoading(false);
+    })();
   }, []);
 
   const persist = (u: AuthUser | null) => {
     setUser(u);
-    if (typeof window === "undefined") return;
-    if (u) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
-      localStorage.setItem(TOKEN_KEY, `mock-${u.id}-${Date.now()}`);
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(TOKEN_KEY);
-    }
+    storeUser(u);
   };
 
-  const login: AuthContextValue["login"] = async (email) => {
-    await new Promise((r) => setTimeout(r, 400));
-    const u: AuthUser = {
-      id: `u-${Date.now()}`,
-      name: email.split("@")[0].replace(/^\w/, (c) => c.toUpperCase()),
-      email,
-      role: null,
-      avatar: AVATAR_OPTIONS[0].url,
-      skills: [],
-    };
+  const login: AuthContextValue["login"] = async (email, password) => {
+    const u = await loginApi(email, password);
     persist(u);
     return u;
   };
 
   const register: AuthContextValue["register"] = async (data) => {
-    await new Promise((r) => setTimeout(r, 500));
-    const u: AuthUser = {
-      id: `u-${Date.now()}`,
-      name: data.name,
-      email: data.email,
-      role: data.role,
-      avatar: data.avatar,
-      skills: data.skills,
-    };
+    const u = await registerApi(data);
     persist(u);
     return u;
   };
 
-  const logout = () => persist(null);
+  const logout = () => {
+    logoutApi().finally(() => persist(null));
+  };
+
   const updateUser = (patch: Partial<AuthUser>) => {
     if (!user) return;
     persist({ ...user, ...patch });

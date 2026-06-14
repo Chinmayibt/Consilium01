@@ -10,7 +10,7 @@ function Page() {
   return (
     <DashboardLayout role="manager" workspaceId={workspaceId}>
       <PageHeader title="Kanban Board" description="Drag tasks between columns. AI-generated tasks are marked." />
-      <KanbanBoard />
+      <KanbanBoard workspaceId={workspaceId} />
     </DashboardLayout>
   );
 }

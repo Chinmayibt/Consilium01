@@ -10,7 +10,7 @@ function Page() {
   return (
     <DashboardLayout role="member" workspaceId={workspaceId}>
       <PageHeader title="Kanban Board" />
-      <KanbanBoard />
+      <KanbanBoard workspaceId={workspaceId} />
     </DashboardLayout>
   );
 }

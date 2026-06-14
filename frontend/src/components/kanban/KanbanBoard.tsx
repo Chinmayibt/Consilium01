@@ -7,7 +7,9 @@ import { useDroppable, useDraggable } from "@dnd-kit/core";
 import { Sparkles, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TaskCard } from "@/components/TaskCard";
-import { MOCK_TASKS, STATUS_LABELS, STATUS_ORDER, STATUS_ACCENT, type Task, type TaskStatus } from "@/lib/mock";
+import { STATUS_LABELS, STATUS_ORDER, STATUS_ACCENT } from "@/lib/constants";
+import type { Task, TaskStatus } from "@/lib/types";
+import { useTasks, useMoveTask, useExtractTasks } from "@/lib/api/hooks/useTasks";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -53,10 +55,11 @@ function DraggableTask({ task }: { task: Task }) {
   );
 }
 
-export function KanbanBoard() {
-  const [tasks, setTasks] = useState<Task[]>(MOCK_TASKS);
+export function KanbanBoard({ workspaceId }: { workspaceId: string }) {
+  const { data: tasks = [], isLoading } = useTasks(workspaceId);
+  const moveMutation = useMoveTask(workspaceId);
+  const extractMutation = useExtractTasks(workspaceId);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [extracting, setExtracting] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
   const onStart = (e: DragStartEvent) => setActiveId(String(e.active.id));
@@ -66,23 +69,25 @@ export function KanbanBoard() {
     if (!overId) return;
     const newStatus = overId as TaskStatus;
     if (!STATUS_ORDER.includes(newStatus)) return;
-    setTasks((prev) => prev.map((t) => (t.id === e.active.id ? { ...t, status: newStatus } : t)));
+    const taskId = String(e.active.id);
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task || task.status === newStatus) return;
+    moveMutation.mutate(
+      { taskId, status: newStatus },
+      { onError: () => toast.error("Failed to move task") },
+    );
   };
 
   const extract = () => {
-    setExtracting(true);
-    setTimeout(() => {
-      const newOnes: Task[] = [
-        { id: `t-${Date.now()}-1`, title: "Document OAuth callback URL", status: "todo", priority: "medium", aiGenerated: true },
-        { id: `t-${Date.now()}-2`, title: "Add agent health alerts", status: "todo", priority: "high", aiGenerated: true },
-      ];
-      setTasks((p) => [...newOnes, ...p]);
-      setExtracting(false);
-      toast.success("Extracted 2 tasks from the latest meeting");
-    }, 1200);
+    extractMutation.mutate(undefined, {
+      onSuccess: (res) => toast.success(res.message || "Extraction started"),
+      onError: () => toast.error("Extraction failed"),
+    });
   };
 
   const activeTask = tasks.find((t) => t.id === activeId);
+
+  if (isLoading) return <p className="text-sm text-muted-foreground">Loading board…</p>;
 
   return (
     <div>
@@ -90,8 +95,8 @@ export function KanbanBoard() {
         <p className="text-sm text-muted-foreground">Drag cards between columns. AI-generated tasks are marked.</p>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" className="rounded-xl"><Plus size={14} /> New task</Button>
-          <Button size="sm" className="gradient-primary rounded-xl" onClick={extract} disabled={extracting}>
-            <Sparkles size={14} /> {extracting ? "Extracting…" : "Extract from meetings"}
+          <Button size="sm" className="gradient-primary rounded-xl" onClick={extract} disabled={extractMutation.isPending}>
+            <Sparkles size={14} /> {extractMutation.isPending ? "Extracting…" : "Extract from meetings"}
           </Button>
         </div>
       </div>
