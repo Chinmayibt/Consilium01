@@ -1,7 +1,7 @@
 /** TanStack Start + Nitro dev server does not use Vite's server.proxy — call the API directly in dev. */
 const API_BASE =
   import.meta.env.VITE_API_URL ??
-  (import.meta.env.DEV ? "http://localhost:8000/api" : "/api");
+  (import.meta.env.DEV ? "http://127.0.0.1:8000/api" : "/api");
 
 const ACCESS_KEY = "consilium.auth.token";
 const REFRESH_KEY = "consilium.auth.refresh";
@@ -116,7 +116,13 @@ export async function apiFetch<T>(
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
-  if (res.status === 401 && retry) {
+  const isAuthCredentialRequest =
+    path === "/auth/login" ||
+    path === "/auth/register" ||
+    path.endsWith("/auth/login") ||
+    path.endsWith("/auth/register");
+
+  if (res.status === 401 && retry && !isAuthCredentialRequest) {
     const newToken = await refreshAccessToken();
     if (newToken) return apiFetch<T>(path, options, false);
     throw new ApiError("Unauthorized", 401);

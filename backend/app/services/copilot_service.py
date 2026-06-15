@@ -14,6 +14,15 @@ from app.schemas.copilot import (
 )
 from app.services.permissions import require_workspace_member
 
+PREFERENCE_KEYWORDS = ("prioritize", "prefer", "should i", "recommend", "suggest", "who should")
+
+
+def _networks_for_query(message: str) -> list[str]:
+    lower = message.lower()
+    if any(k in lower for k in PREFERENCE_KEYWORDS):
+        return ["world", "experience", "opinion"]
+    return ["world", "experience"]
+
 
 class CopilotService:
     def __init__(self) -> None:
@@ -40,9 +49,9 @@ class CopilotService:
             CopilotMessage(role=CopilotRole.USER, content=data.message)
         )
 
-        citations = []
+        citations: list[CopilotCitation] = []
         hindsight_recalled = False
-        context = ""
+        context_parts: list[str] = []
 
         if data.meeting_id:
             from app.models.meeting import Meeting
@@ -58,28 +67,49 @@ class CopilotService:
                     parts.append(f"Key decisions: {'; '.join(meeting.key_decisions)}")
                 if meeting.action_items:
                     parts.append(f"Action items: {'; '.join(meeting.action_items)}")
-                context = "\n\n".join(parts)
+                context_parts.append("\n\n".join(parts))
 
+        epistemic_block = ""
         try:
-            recall = await hindsight_service.recall_context(
-                workspace_id, data.message, networks=["world", "experience", "opinion"]
+            networks = _networks_for_query(data.message)
+            recalled = await hindsight_service.recall_with_epistemics(
+                workspace_id, data.message, networks=networks, top_k=5
             )
-            if recall.get("results"):
+            if recalled:
                 hindsight_recalled = True
-                context = "\n".join(
-                    r.get("text", str(r)) for r in recall["results"][:5]
-                )
+                epistemic_lines = [
+                    f"[{r['network']} | confidence:{r['confidence']:.2f} | weight:{r['epistemic_weight']:.2f}] {r['text']}"
+                    for r in recalled
+                ]
+                epistemic_block = "Memory recall (weight by network and confidence):\n" + "\n".join(epistemic_lines)
+                context_parts.append(epistemic_block)
                 citations = [
-                    CopilotCitation(source="hindsight", text=r.get("text", str(r)))
-                    for r in recall["results"][:3]
+                    CopilotCitation(
+                        source="hindsight",
+                        text=r["text"],
+                        network=r.get("network"),
+                        confidence=r.get("confidence"),
+                        uncertainty_band=r.get("uncertainty_band"),
+                    )
+                    for r in recalled[:3]
                 ]
         except HindsightUnavailableError:
             pass
 
+        context = "\n\n".join(context_parts)
+        epistemic_instructions = (
+            "When answering, cite network type and confidence. "
+            "State uncertainty when confidence is below 0.65."
+            if hindsight_recalled
+            else ""
+        )
+
         history = "\n".join(
             f"{m.role.value}: {m.content}" for m in conv.messages[-5:]
         )
-        reply = await self.llm.copilot_reply(data.message, context, history)
+        reply = await self.llm.copilot_reply(
+            data.message, context, history, epistemic_instructions=epistemic_instructions
+        )
         msg_id = str(uuid.uuid4())
         conv.messages.append(
             CopilotMessage(
@@ -120,7 +150,12 @@ class CopilotService:
                     await hindsight_service.retain_opinion(
                         workspace_id,
                         f"Copilot feedback {feedback} on: {m.content[:200]}",
-                        {"user_id": str(user_id), "type": "user_preference", "source": "copilot_feedback"},
+                        {
+                            "user_id": str(user_id),
+                            "type": "user_preference",
+                            "source": "copilot_feedback",
+                            "confidence": 0.85 if feedback == "up" else 0.4,
+                        },
                     )
                 except HindsightUnavailableError:
                     pass

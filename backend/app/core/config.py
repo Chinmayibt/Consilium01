@@ -1,13 +1,18 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import List
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Resolve backend/.env regardless of process cwd (repo root vs backend/)
+_BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+_ENV_FILE = _BACKEND_DIR / ".env"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_ENV_FILE),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -36,6 +41,8 @@ class Settings(BaseSettings):
     hindsight_api_key: str = ""
     hindsight_base_url: str = "https://api.hindsight.vectorize.io"
     hindsight_bank_prefix: str = "consilium"
+    hindsight_staging_ttl: int = 300
+    hindsight_auto_retain_threshold: float = 0.9
 
     github_app_id: str = ""
     github_app_private_key: str = ""

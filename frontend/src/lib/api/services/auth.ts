@@ -37,10 +37,14 @@ export async function registerApi(data: {
   skills: string[];
   avatar: string;
 }): Promise<AuthUser> {
-  const tokens = await apiFetch<{ access_token: string; refresh_token: string }>("/auth/register", {
-    method: "POST",
-    body: JSON.stringify({ name: data.name, email: data.email, password: data.password }),
-  });
+  const tokens = await apiFetch<{ access_token: string; refresh_token: string }>(
+    "/auth/register",
+    {
+      method: "POST",
+      body: JSON.stringify({ name: data.name, email: data.email, password: data.password }),
+    },
+    false,
+  );
   setTokens(tokens.access_token, tokens.refresh_token);
   const me = await apiFetch<Record<string, unknown>>("/auth/me");
   const user: AuthUser = {
@@ -56,10 +60,14 @@ export async function registerApi(data: {
 }
 
 export async function loginApi(email: string, password: string): Promise<AuthUser> {
-  const tokens = await apiFetch<{ access_token: string; refresh_token: string }>("/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password }),
-  });
+  const tokens = await apiFetch<{ access_token: string; refresh_token: string }>(
+    "/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    },
+    false,
+  );
   setTokens(tokens.access_token, tokens.refresh_token);
   const me = await apiFetch<Record<string, unknown>>("/auth/me");
   const stored = loadStoredUser();

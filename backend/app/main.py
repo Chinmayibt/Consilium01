@@ -11,6 +11,7 @@ from app.api.copilot.router import router as copilot_router
 from app.api.documents.router import router as documents_router
 from app.api.github.router import router as github_router
 from app.api.health.router import router as health_router
+from app.api.hindsight.router import router as hindsight_router
 from app.api.meetings.router import router as meetings_router
 from app.api.tasks.router import router as tasks_router
 from app.api.workspaces.router import router as workspaces_router
@@ -59,6 +60,7 @@ def create_app() -> FastAPI:
     app.include_router(copilot_router)
     app.include_router(documents_router)
     app.include_router(analytics_router)
+    app.include_router(hindsight_router)
 
     @app.websocket("/ws/meetings/{meeting_id}")
     async def meeting_websocket(

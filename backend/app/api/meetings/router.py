@@ -116,3 +116,10 @@ async def get_summary(
     meeting_id: str, user: User = Depends(get_current_user)
 ) -> MeetingSummaryResponse:
     return await meeting_service.get_summary(meeting_id, user.id)
+
+
+@router.post("/api/meetings/{meeting_id}/reprocess", response_model=MeetingSummaryResponse)
+async def reprocess_meeting(
+    meeting_id: str, user: User = Depends(get_current_user)
+) -> MeetingSummaryResponse:
+    return await meeting_service.reprocess(meeting_id, user.id)

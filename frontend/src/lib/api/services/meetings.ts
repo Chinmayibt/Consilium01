@@ -61,3 +61,11 @@ export async function getTranscript(meetingId: string): Promise<TranscriptLine[]
   );
   return (data.items ?? []).map((c, i) => mapTranscriptChunk(c, i));
 }
+
+export async function reprocessMeeting(meetingId: string): Promise<{
+  summary?: string;
+  action_items: string[];
+  key_decisions: string[];
+}> {
+  return apiFetch(`/meetings/${meetingId}/reprocess`, { method: "POST" });
+}

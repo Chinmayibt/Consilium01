@@ -10,4 +10,12 @@ async def health() -> dict:
 
 @router.get("/api/health")
 async def api_health() -> dict:
-    return {"status": "ok", "service": "consilium-api"}
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "service": "consilium-api",
+        "groq_configured": bool(settings.groq_api_key),
+        "hindsight_configured": bool(settings.hindsight_api_key),
+    }

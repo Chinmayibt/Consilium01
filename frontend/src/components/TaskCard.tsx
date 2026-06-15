@@ -1,4 +1,4 @@
-import { Sparkles, GitPullRequest, CheckCircle2, AlertCircle, Clock } from "lucide-react";
+import { Sparkles, GitPullRequest, CheckCircle2, AlertCircle, Clock, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -17,11 +17,23 @@ export function TaskCard({ task, onClick }: { task: Task; onClick?: () => void }
     >
       <div className="flex items-start justify-between gap-2">
         <div className="text-sm font-semibold leading-snug">{task.title}</div>
-        {task.aiGenerated && (
-          <Badge variant="outline" className="shrink-0 gap-1 rounded-full border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary">
-            <Sparkles size={10} /> AI
-          </Badge>
-        )}
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          {task.aiGenerated && (
+            <Badge variant="outline" className="gap-1 rounded-full border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary">
+              <Sparkles size={10} /> AI
+            </Badge>
+          )}
+          {task.aiGenerated && task.memoryStatus === "pending" && (
+            <Badge variant="outline" className="gap-1 rounded-full border-warning/40 bg-warning/10 px-1.5 py-0 text-[10px] text-warning">
+              <AlertTriangle size={10} /> Needs review
+            </Badge>
+          )}
+          {task.aiGenerated && task.confidence != null && task.confidence < 0.9 && (
+            <Badge variant="secondary" className="rounded-full px-1.5 py-0 text-[10px]">
+              {Math.round(task.confidence * 100)}%
+            </Badge>
+          )}
+        </div>
       </div>
 
       {task.githubRef && (

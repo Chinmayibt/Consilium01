@@ -76,7 +76,7 @@ def _fallback_tasks_from_transcript(transcript: str, action_items: list | None =
     ]
 
 
-async def _process_meeting_artifacts(meeting_id: str) -> dict:
+async def _process_meeting_artifacts(meeting_id: str, *, include_tasks: bool = True) -> dict:
     """Generate summary, decisions, action items, and tasks from transcript_chunks."""
     await _init_db()
     from app.hindsight.service import hindsight_service
@@ -93,8 +93,18 @@ async def _process_meeting_artifacts(meeting_id: str) -> dict:
         summary_data = _fallback_summary_from_transcript(transcript)
         try:
             summary_data = await llm.summarize_meeting(transcript)
-        except GroqUnavailableError:
-            logger.info("Groq unavailable; using fallback summary", extra={"meeting_id": meeting_id})
+        except GroqUnavailableError as exc:
+            logger.warning("Groq unavailable; using fallback summary", extra={"meeting_id": meeting_id})
+            summary_data = _fallback_summary_from_transcript(transcript)
+            if "rate limit" in str(exc).lower():
+                summary_data["summary"] = (
+                    "Meeting ended. AI summary temporarily unavailable (Groq rate limit). "
+                    "Use Regenerate summary in a moment."
+                )
+            else:
+                summary_data["summary"] = (
+                    "Meeting ended. AI summary unavailable (GROQ_API_KEY not set in the running API process)."
+                )
         except Exception:
             logger.exception("Summary generation failed; using fallback", extra={"meeting_id": meeting_id})
 
@@ -104,8 +114,12 @@ async def _process_meeting_artifacts(meeting_id: str) -> dict:
         meeting.updated_at = datetime.now(timezone.utc)
         await meeting.save()
 
-    created = await _extract_tasks_for_meeting(meeting_id)
-    moved = await _move_tasks_for_meeting(meeting_id)
+        await _retain_meeting_experiences(meeting)
+
+    created, moved = 0, 0
+    if include_tasks:
+        created = await _extract_tasks_for_meeting(meeting_id)
+        moved = await _move_tasks_for_meeting(meeting_id)
     return {"meeting_id": meeting_id, "tasks_created": created, "tasks_moved": moved}
 
 
@@ -114,13 +128,51 @@ def process_meeting_artifacts(self, meeting_id: str) -> dict:
     return _run_async(_process_meeting_artifacts(meeting_id))
 
 
+async def _retain_meeting_experiences(meeting) -> None:
+    from app.core.config import get_settings
+    from app.hindsight.service import hindsight_service
+
+    workspace_id = str(meeting.workspace_id)
+    meeting_id = str(meeting.id)
+    settings = get_settings()
+    tau_start = (meeting.started_at or meeting.created_at).isoformat() if (meeting.started_at or meeting.created_at) else None
+    tau_end = meeting.ended_at.isoformat() if meeting.ended_at else None
+
+    items: list[tuple[str, float]] = []
+    if meeting.summary:
+        items.append((f"Meeting summary: {meeting.summary}", 0.85))
+    for decision in meeting.key_decisions or []:
+        items.append((f"Decision: {decision}", 0.9))
+    for action in meeting.action_items or []:
+        items.append((f"Action item: {action}", 0.8))
+
+    for content, confidence in items:
+        try:
+            await hindsight_service.retain_experience(
+                workspace_id,
+                content,
+                {
+                    "meeting_id": meeting_id,
+                    "confidence": confidence,
+                    "source_type": "meeting",
+                    "llm_model": settings.groq_summary_model,
+                    "tau_start": tau_start,
+                    "tau_end": tau_end,
+                },
+            )
+        except Exception:
+            logger.exception("Failed to retain meeting experience", extra={"meeting_id": meeting_id})
+
+
 async def _extract_tasks_for_meeting(meeting_id: str) -> int:
     await _init_db()
+    from app.core.config import get_settings
     from app.core.security import generate_task_key
     from app.hindsight.service import hindsight_service
+    from app.hindsight.types import Provenance, TemporalBounds, utc_now_iso
     from app.integrations.groq import GroqLLMService, GroqUnavailableError
     from app.models.meeting import Meeting
-    from app.models.task import Task, TaskStatus
+    from app.models.task import MemoryStatus, Task, TaskStatus
     from app.models.user import User
 
     meeting = await Meeting.get(PydanticObjectId(meeting_id))
@@ -132,11 +184,20 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
     if not transcript:
         return 0
 
+    settings = get_settings()
     llm = GroqLLMService()
     context = ""
     try:
-        recall = await hindsight_service.recall_context(workspace_id, transcript[:500])
-        context = "\n".join(r.get("text", str(r)) for r in recall.get("results", []))
+        recalled = await hindsight_service.recall_with_epistemics(
+            workspace_id,
+            transcript[:1000],
+            networks=["world", "experience", "opinion"],
+            top_k=10,
+        )
+        context = "\n".join(
+            f"[{r['network']} | confidence:{r['confidence']:.2f}] {r['text']}"
+            for r in recalled
+        )
     except Exception:
         pass
 
@@ -152,6 +213,10 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
     if not extracted:
         extracted = _fallback_tasks_from_transcript(transcript, meeting.action_items)
 
+    tau_start = (meeting.started_at or meeting.created_at).isoformat() if (meeting.started_at or meeting.created_at) else utc_now_iso()
+    tau_end = meeting.ended_at.isoformat() if meeting.ended_at else None
+    temporal = TemporalBounds(tau_start=tau_start, tau_end=tau_end)
+
     created = 0
     for item in extracted:
         title = item.get("title", "Untitled")
@@ -161,6 +226,8 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
             Task.title == title,
             Task.deleted_at == None,
         )
+        confidence = _parse_confidence(item.get("confidence", 0.5))
+
         if existing:
             status_str = item.get("status", "To Do")
             try:
@@ -168,7 +235,7 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
             except ValueError:
                 pass
             existing.evidence = item.get("evidence")
-            existing.confidence = _parse_confidence(item.get("confidence", 0.5))
+            existing.confidence = confidence
             existing.updated_at = datetime.now(timezone.utc)
             await existing.save()
             continue
@@ -201,19 +268,55 @@ async def _extract_tasks_for_meeting(meeting_id: str) -> int:
             status=task_status,
             task_key=key,
             is_auto_generated=True,
-            confidence=_parse_confidence(item.get("confidence", 0.5)),
+            confidence=confidence,
             evidence=item.get("evidence"),
+            memory_status=MemoryStatus.PENDING,
         )
         await task.insert()
         created += 1
+
+        staging_id = None
         try:
-            await hindsight_service.retain_experience(
-                workspace_id,
-                f"Task extracted: {title}",
-                {"meeting_id": str(meeting.id), "task_id": str(task.id), "confidence": task.confidence},
+            provenance = Provenance(
+                source_type="meeting",
+                source_id=str(meeting.id),
+                chunk_id=item.get("chunk_id"),
+                llm_model=settings.groq_model,
             )
+            entities = {
+                "workspace_id": workspace_id,
+                "meeting_id": str(meeting.id),
+                "task_id": str(task.id),
+            }
+            if assignee_name:
+                entities["assignee"] = str(assignee_name)
+
+            staging_id = await hindsight_service.stage_experience(
+                workspace_id=workspace_id,
+                content=f"Task: {title}" + (f" assigned to {assignee_name}" if assignee_name else ""),
+                provenance=provenance,
+                confidence=confidence,
+                temporal=temporal,
+                entities=entities,
+                task_id=str(task.id),
+            )
+            task.staging_id = staging_id
+            await task.save()
         except Exception:
-            pass
+            logger.exception("Failed to stage task experience", extra={"task_id": str(task.id)})
+
+    try:
+        promoted = await hindsight_service.auto_retain_high_confidence(workspace_id)
+        if promoted:
+            for sid in promoted:
+                linked = await Task.find_one(Task.staging_id == sid, Task.deleted_at == None)
+                if linked:
+                    linked.memory_status = MemoryStatus.RETAINED
+                    linked.updated_at = datetime.now(timezone.utc)
+                    await linked.save()
+    except Exception:
+        pass
+
     return created
 
 
@@ -245,6 +348,9 @@ async def _move_tasks_for_meeting(meeting_id: str) -> int:
     try:
         moves = await llm.suggest_status_moves(transcript, task_data)
     except GroqUnavailableError:
+        return 0
+    except Exception:
+        logger.exception("Task status move suggestion failed", extra={"meeting_id": meeting_id})
         return 0
 
     moved = 0
@@ -334,19 +440,184 @@ def weekly_reflect(self) -> dict:
 
 async def _weekly_reflect() -> dict:
     await _init_db()
+    from app.core.config import get_settings
     from app.hindsight.service import hindsight_service
+    from app.integrations.groq import GroqLLMService, GroqUnavailableError
+    from app.models.hindsight_staging_audit import ReflectLog
     from app.models.workspace import Workspace
 
+    settings = get_settings()
+    llm = GroqLLMService()
     workspaces = await Workspace.find(Workspace.deleted_at == None).to_list()
     reflected = 0
     for ws in workspaces:
+        workspace_id = str(ws.id)
         try:
-            await hindsight_service.reflect_workspace(
-                str(ws.id),
-                "Synthesize weekly project state: completed tasks, open blockers, team velocity",
-                networks=["experience"],
+            prompt = (
+                "Synthesize weekly project state: completed tasks, open blockers, "
+                "team velocity, and recurring patterns."
             )
+            reflect_result = await hindsight_service.reflect_workspace(
+                workspace_id,
+                prompt,
+                networks=["experience", "world"],
+            )
+
+            observation_text = (
+                reflect_result.get("response")
+                or reflect_result.get("result")
+                or reflect_result.get("text")
+                or str(reflect_result)[:2000]
+            )
+            observation_id = None
+            try:
+                obs = await hindsight_service.retain_observation(
+                    workspace_id,
+                    observation_text[:4000],
+                    {
+                        "workspace_id": workspace_id,
+                        "type": "weekly_summary",
+                        "source_type": "reflect",
+                        "source_id": workspace_id,
+                        "generated_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+                observation_id = str(obs.get("id", ""))
+            except Exception:
+                logger.exception("Failed to retain observation", extra={"workspace_id": workspace_id})
+
+            experiences = await hindsight_service.recall_with_epistemics(
+                workspace_id,
+                "meeting tasks decisions action items",
+                networks=["experience"],
+                top_k=100,
+            )
+            experience_texts = [e["text"] for e in experiences if e.get("text")]
+
+            opinion_ids: list[str] = []
+            if len(experience_texts) >= 5:
+                try:
+                    beliefs = await llm.synthesize_beliefs(experience_texts)
+                    for belief in beliefs:
+                        content = belief.get("content", "")
+                        if not content:
+                            continue
+                        result = await hindsight_service.retain_opinion(
+                            workspace_id,
+                            content,
+                            {
+                                "workspace_id": workspace_id,
+                                "confidence": belief.get("confidence", 0.65),
+                                "type": belief.get("type", "team_behavior"),
+                                "source_type": "reflect",
+                                "source_id": workspace_id,
+                                "llm_model": settings.groq_model,
+                            },
+                        )
+                        opinion_ids.append(str(result.get("id", content[:32])))
+                except GroqUnavailableError:
+                    pass
+                except Exception:
+                    logger.exception("Belief synthesis failed", extra={"workspace_id": workspace_id})
+
+            await ReflectLog(
+                workspace_id=ws.id,
+                opinion_ids=opinion_ids,
+                observation_id=observation_id,
+                experience_count=len(experience_texts),
+                prompt=prompt,
+                created_by="system",
+            ).insert()
             reflected += 1
         except Exception:
-            pass
+            logger.exception("Weekly reflect failed", extra={"workspace_id": workspace_id})
     return {"reflected": reflected}
+
+
+async def reflect_workspace_manual(workspace_id: str) -> dict:
+    await _init_db()
+    from app.core.config import get_settings
+    from app.hindsight.service import hindsight_service, HindsightUnavailableError
+    from app.integrations.groq import GroqLLMService, GroqUnavailableError as GroqErr
+    from app.models.hindsight_staging_audit import ReflectLog
+    from app.models.workspace import Workspace
+
+    ws = await Workspace.get(PydanticObjectId(workspace_id))
+    if not ws or ws.deleted_at:
+        return {"error": "workspace_not_found"}
+
+    settings = get_settings()
+    llm = GroqLLMService()
+    prompt = (
+        "Synthesize project state: blockers, velocity, recurring patterns, and team behaviors."
+    )
+    try:
+        reflect_result = await hindsight_service.reflect_workspace(
+            workspace_id, prompt, networks=["experience", "world"]
+        )
+    except HindsightUnavailableError as e:
+        return {"error": str(e)}
+
+    observation_text = (
+        reflect_result.get("response")
+        or reflect_result.get("result")
+        or reflect_result.get("text")
+        or str(reflect_result)[:2000]
+    )
+    observation_id = None
+    try:
+        obs = await hindsight_service.retain_observation(
+            workspace_id,
+            observation_text[:4000],
+            {
+                "workspace_id": workspace_id,
+                "type": "manual_summary",
+                "source_type": "reflect",
+                "source_id": workspace_id,
+            },
+        )
+        observation_id = str(obs.get("id", ""))
+    except Exception:
+        pass
+
+    experiences = await hindsight_service.recall_with_epistemics(
+        workspace_id, "meeting tasks decisions", networks=["experience"], top_k=100
+    )
+    experience_texts = [e["text"] for e in experiences if e.get("text")]
+    opinion_ids: list[str] = []
+    if len(experience_texts) >= 5:
+        try:
+            beliefs = await llm.synthesize_beliefs(experience_texts)
+            for belief in beliefs:
+                content = belief.get("content", "")
+                if not content:
+                    continue
+                result = await hindsight_service.retain_opinion(
+                    workspace_id,
+                    content,
+                    {
+                        "workspace_id": workspace_id,
+                        "confidence": belief.get("confidence", 0.65),
+                        "type": belief.get("type", "team_behavior"),
+                        "llm_model": settings.groq_model,
+                    },
+                )
+                opinion_ids.append(str(result.get("id", content[:32])))
+        except GroqErr:
+            pass
+
+    await ReflectLog(
+        workspace_id=ws.id,
+        opinion_ids=opinion_ids,
+        observation_id=observation_id,
+        experience_count=len(experience_texts),
+        prompt=prompt,
+        created_by="manual",
+    ).insert()
+
+    return {
+        "workspace_id": workspace_id,
+        "observation_id": observation_id,
+        "opinion_ids": opinion_ids,
+        "experience_count": len(experience_texts),
+    }

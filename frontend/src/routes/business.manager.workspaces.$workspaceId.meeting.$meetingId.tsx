@@ -21,6 +21,7 @@ import { sendCopilotMessage } from "@/lib/api/services/copilot";
 import { ArrowLeft, ExternalLink, Loader2, Send, Sparkles, Square } from "lucide-react";
 import { formatTranscriptText } from "@/lib/api/mappers";
 import { safeFormatDate } from "@/lib/safe-dates";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/business/manager/workspaces/$workspaceId/meeting/$meetingId")({ component: Page });
 
@@ -28,7 +29,7 @@ function Page() {
   const { workspaceId, meetingId } = Route.useParams();
   const { data: meeting, isLoading, isError, refetch } = useMeeting(meetingId);
   const { data: tasks = [] } = useTasks(workspaceId);
-  const { start, stop, cancel } = useMeetingMutations(workspaceId);
+  const { start, stop, cancel, reprocess } = useMeetingMutations(workspaceId);
   const meetingTasks = tasks.filter((t) => t.meetingId === meetingId);
   const isLive = meeting?.status === "live";
   const isReady = meeting?.status === "ready";
@@ -108,6 +109,21 @@ function Page() {
       toast.success("Meeting cancelled");
     } catch (err) {
       toast.error(formatApiError(err, "Could not cancel meeting"));
+    }
+  };
+
+  const needsReprocess =
+    meeting?.status === "ended" &&
+    (meeting.summary?.includes("GROQ_API_KEY not set") ||
+      meeting.summary?.includes("AI summary unavailable"));
+
+  const onReprocess = async () => {
+    try {
+      await reprocess.mutateAsync(meetingId);
+      await refetch();
+      toast.success("Summary and tasks regenerated");
+    } catch (err) {
+      toast.error(formatApiError(err, "Could not regenerate summary"));
     }
   };
 
@@ -218,6 +234,30 @@ function Page() {
               </div>
             </TabsContent>
             <TabsContent value="summary">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                {meeting.status === "ended" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-xl"
+                    onClick={onReprocess}
+                    disabled={reprocess.isPending}
+                  >
+                    {reprocess.isPending ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" /> Regenerating…
+                      </>
+                    ) : (
+                      "Regenerate summary"
+                    )}
+                  </Button>
+                )}
+                {needsReprocess && (
+                  <span className="text-xs text-warning">
+                    Previous run had no Groq key — click regenerate after configuring GROQ_API_KEY
+                  </span>
+                )}
+              </div>
               <p className="text-sm leading-relaxed text-muted-foreground">
                 {meeting.summary || "Summary will be available after the meeting ends."}
               </p>

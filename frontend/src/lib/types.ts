@@ -22,6 +22,8 @@ export interface Workspace {
   role: Role;
 }
 
+export type MemoryStatus = "pending" | "retained" | "rejected";
+
 export interface Task {
   id: string;
   title: string;
@@ -31,6 +33,9 @@ export interface Task {
   assignee?: { id: string; name: string; avatar: string };
   dueDate?: Date;
   aiGenerated?: boolean;
+  confidence?: number;
+  memoryStatus?: MemoryStatus;
+  stagingId?: string;
   meetingId?: string;
   taskKey?: string;
   githubRef?: { repo: string; pr: number; ci: "passing" | "failing" | "pending" };

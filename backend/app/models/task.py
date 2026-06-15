@@ -23,6 +23,12 @@ class TaskPriority(str, Enum):
     URGENT = "urgent"
 
 
+class MemoryStatus(str, Enum):
+    PENDING = "pending"
+    RETAINED = "retained"
+    REJECTED = "rejected"
+
+
 class GitEvidence(BaseModel):
     pr_number: Optional[int] = None
     pr_url: Optional[str] = None
@@ -62,6 +68,8 @@ class Task(Document, AuditMixin):
     confidence: float = 1.0
     evidence: Optional[str] = None
     evidence_chunk_id: Optional[int] = None
+    staging_id: Optional[str] = None
+    memory_status: MemoryStatus = MemoryStatus.PENDING
     git_evidence: GitEvidence = Field(default_factory=GitEvidence)
     blocker_reason: Optional[str] = None
     comments: List[TaskComment] = Field(default_factory=list)

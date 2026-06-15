@@ -67,6 +67,8 @@ class TaskResponse(ORMBase):
     is_auto_generated: bool = False
     confidence: float = 1.0
     evidence: Optional[str] = None
+    staging_id: Optional[str] = None
+    memory_status: str = "pending"
     git_evidence: GitEvidenceResponse = Field(default_factory=GitEvidenceResponse)
     blocker_reason: Optional[str] = None
     comments: List[TaskCommentResponse] = Field(default_factory=list)

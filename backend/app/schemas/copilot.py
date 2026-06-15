@@ -13,6 +13,8 @@ class CopilotCitation(BaseModel):
     source: str
     text: str
     confidence: Optional[float] = None
+    network: Optional[str] = None
+    uncertainty_band: Optional[str] = None
 
 
 class CopilotMessageResponse(BaseModel):

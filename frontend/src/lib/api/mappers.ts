@@ -76,6 +76,11 @@ export function mapTask(raw: Record<string, unknown>): Task {
       : undefined,
     dueDate: raw.due_date ? new Date(String(raw.due_date)) : undefined,
     aiGenerated: Boolean(raw.is_auto_generated),
+    confidence: raw.confidence != null ? Number(raw.confidence) : undefined,
+    memoryStatus: raw.memory_status
+      ? (String(raw.memory_status) as Task["memoryStatus"])
+      : undefined,
+    stagingId: raw.staging_id ? String(raw.staging_id) : undefined,
     meetingId: raw.meeting_id ? String(raw.meeting_id) : undefined,
     taskKey: raw.task_key ? String(raw.task_key) : undefined,
     githubRef,

@@ -20,9 +20,15 @@ describe("api mappers", () => {
       priority: "high",
       task_key: "MM-ABCD1234",
       is_auto_generated: true,
+      confidence: 0.72,
+      memory_status: "pending",
+      staging_id: "staging-1",
     });
     expect(task.status).toBe("todo");
     expect(task.taskKey).toBe("MM-ABCD1234");
     expect(task.aiGenerated).toBe(true);
+    expect(task.confidence).toBe(0.72);
+    expect(task.memoryStatus).toBe("pending");
+    expect(task.stagingId).toBe("staging-1");
   });
 });

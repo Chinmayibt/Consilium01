@@ -216,20 +216,47 @@ class MeetingService:
 
         return await _meeting_response(meeting)
 
+    async def reprocess(self, meeting_id: str, user_id: PydanticObjectId) -> MeetingSummaryResponse:
+        """Regenerate summary, action items, decisions, and tasks from transcript."""
+        meeting = await self._get_meeting(meeting_id)
+        await require_workspace_lead(str(meeting.workspace_id), user_id)
+        if meeting.status != MeetingStatus.ENDED:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail="Only ended meetings can be reprocessed",
+            )
+        if not meeting.full_transcript().strip():
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail="Meeting has no transcript to process",
+            )
+        # Summary-only reprocess avoids duplicate task-extraction Groq calls (rate limits).
+        await self._process_artifacts_sync(meeting_id, include_tasks=False)
+        meeting = await self._get_meeting(meeting_id)
+        return MeetingSummaryResponse(
+            summary=meeting.summary,
+            action_items=meeting.action_items,
+            key_decisions=meeting.key_decisions,
+        )
+
     def _schedule_artifact_processing(self, meeting_id: str) -> None:
         async def _run() -> None:
             logger.info("Processing meeting artifacts", extra={"meeting_id": meeting_id})
             try:
-                await self._process_artifacts_sync(meeting_id)
+                await self._process_artifacts_sync(meeting_id, include_tasks=True)
                 logger.info("Meeting artifacts processed", extra={"meeting_id": meeting_id})
             except Exception:
                 logger.exception("Meeting artifact processing failed", extra={"meeting_id": meeting_id})
 
         asyncio.create_task(_run())
 
-    async def _process_artifacts_sync(self, meeting_id: str) -> None:
-        from app.workers.tasks.extraction import _process_meeting_artifacts
-        await _process_meeting_artifacts(meeting_id)
+    _artifact_locks: dict[str, asyncio.Lock] = {}
+
+    async def _process_artifacts_sync(self, meeting_id: str, *, include_tasks: bool = True) -> None:
+        lock = self._artifact_locks.setdefault(meeting_id, asyncio.Lock())
+        async with lock:
+            from app.workers.tasks.extraction import _process_meeting_artifacts
+            await _process_meeting_artifacts(meeting_id, include_tasks=include_tasks)
 
     async def upload(
         self, meeting_id: str, user_id: PydanticObjectId, file: UploadFile

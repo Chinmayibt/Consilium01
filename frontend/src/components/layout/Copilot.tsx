@@ -10,7 +10,7 @@ export function Copilot({ workspaceId }: { workspaceId: string }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [messages, setMessages] = useState<Array<{ role: "user" | "ai"; text: string; id?: string }>>([
+  const [messages, setMessages] = useState<Array<{ role: "user" | "ai"; text: string; id?: string; recalled?: boolean }>>([
     { role: "ai", text: "Hi! I'm Consilium Copilot. Ask me about meetings, tasks, or risks." },
   ]);
 
@@ -36,7 +36,7 @@ export function Copilot({ workspaceId }: { workspaceId: string }) {
     setLoading(true);
     try {
       const res = await sendCopilotMessage(workspaceId, userMsg);
-      setMessages((m) => [...m, { role: "ai", text: res.content, id: res.message_id }]);
+      setMessages((m) => [...m, { role: "ai", text: res.content, id: res.message_id, recalled: res.hindsight_recalled }]);
     } catch {
       setMessages((m) => [...m, { role: "ai", text: "Sorry, I couldn't process that request. Please try again." }]);
     } finally {
@@ -84,6 +84,9 @@ export function Copilot({ workspaceId }: { workspaceId: string }) {
                 >
                   {m.text}
                 </div>
+                {m.role === "ai" && m.recalled && (
+                  <span className="mt-0.5 text-[10px] text-muted-foreground">Recalled from Hindsight memory</span>
+                )}
                 {m.role === "ai" && m.id && (
                   <div className="mt-1 flex gap-1">
                     <button onClick={() => feedback(m.id!, true)} className="p-1 text-muted-foreground hover:text-foreground"><ThumbsUp size={12} /></button>

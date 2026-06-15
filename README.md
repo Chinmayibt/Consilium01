@@ -4,6 +4,11 @@ Monorepo: `frontend/`, `backend/`, `desktop/`.
 
 **Product documentation:** [docs/PRD.md](docs/PRD.md) — full PRD of implemented features, flows, APIs, and gaps.
 
+## Documentation
+
+- [Product Requirements (PRD)](docs/PRD.md)
+- [Technical Implementation](docs/TECHNICAL_IMPLEMENTATION.md)
+
 ## Run locally
 
 ### 1. Infrastructure
@@ -17,9 +22,18 @@ docker compose up -d mongodb redis
 
 ```bash
 cd backend
-cp .env.example .env   # optional: set GROQ_API_KEY for AI summaries/tasks
+cp .env.example .env   # set GROQ_API_KEY and HINDSIGHT_API_KEY
+
+# Infrastructure only (do not start the `api` service — it conflicts on port 8000):
+docker compose up -d mongodb redis
+
+# If Docker API is already running, stop it so local uvicorn uses your .env:
+# docker compose stop api
+
 PYTHONPATH=. uvicorn app.main:app --reload --port 8000
 ```
+
+Verify: `curl http://127.0.0.1:8000/api/health` should show `"groq_configured": true`.
 
 API: http://localhost:8000
 

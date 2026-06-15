@@ -47,7 +47,14 @@ class GroqLLMService:
                     "max_tokens": max_tokens,
                 },
             )
-            resp.raise_for_status()
+            try:
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in (429, 503):
+                    raise GroqUnavailableError(
+                        "Groq rate limit or service unavailable; try again shortly"
+                    ) from exc
+                raise
             data = resp.json()
             return data["choices"][0]["message"]["content"]
 
@@ -55,16 +62,28 @@ class GroqLLMService:
         prompt = f"""Extract confirmed task commitments from this meeting transcript.
 Return a JSON array of objects with keys: title, description, assignee, status, confidence, evidence, type.
 Only include direct assignments or clear request+acceptance. Status must be one of: To Do, In Progress, In Review, Done, Blockers.
+Score confidence 0.0-1.0 based on clarity of assignment. Include verbatim evidence quote.
 
-Context from memory:
-{context}
+Historical context (weight by network and confidence; adjust estimates if opinions suggest team patterns):
+{context or "No prior memory."}
+
+Rules:
+- Only direct assignments or clear request+acceptance
+- If historical context suggests this team underestimates tasks, adjust confidence down for vague estimates
+- Include verbatim evidence quote in evidence field
 
 Transcript:
 {transcript}
 """
         raw = await self.chat_completion(
             [
-                {"role": "system", "content": "You are a task extraction assistant. Return valid JSON only."},
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a task extraction assistant with epistemic awareness. "
+                        "Return valid JSON only."
+                    ),
+                },
                 {"role": "user", "content": prompt},
             ]
         )
@@ -102,12 +121,9 @@ Transcript: {transcript}
 
     async def summarize_meeting(self, transcript: str) -> Dict[str, Any]:
         if not self.available:
-            lines = [l.strip() for l in transcript.split("\n") if l.strip()][:5]
-            return {
-                "summary": "Meeting ended. AI summary unavailable (GROQ_API_KEY not set).",
-                "action_items": lines[:3],
-                "key_decisions": [],
-            }
+            raise GroqUnavailableError(
+                "GROQ_API_KEY is not configured. Set it in backend/.env and restart the API."
+            )
         prompt = f"""Summarize this meeting transcript. Return JSON with keys:
 - summary (string): concise overview
 - action_items (array of strings): commitments and tasks with assignees when mentioned
@@ -134,21 +150,56 @@ Transcript:
             pass
         return {"summary": raw, "action_items": [], "key_decisions": []}
 
-    async def copilot_reply(self, message: str, context: str, history: str) -> str:
+    async def synthesize_beliefs(self, experiences: List[str]) -> List[Dict[str, Any]]:
+        if not experiences:
+            return []
+        joined = "\n".join(f"- {e}" for e in experiences[:50])
+        prompt = f"""Analyze these meeting experiences and extract team behavioral beliefs.
+Return JSON array with objects: content (string belief), confidence (0.0-1.0), type (team_behavior|user_preference|task_pattern).
+Only include beliefs supported by multiple experiences or strong single evidence.
+
+Experiences:
+{joined}
+"""
+        raw = await self.chat_completion(
+            [
+                {"role": "system", "content": "Return valid JSON array only."},
+                {"role": "user", "content": prompt},
+            ]
+        )
+        try:
+            start = raw.find("[")
+            end = raw.rfind("]") + 1
+            if start >= 0 and end > start:
+                return json.loads(raw[start:end])
+        except json.JSONDecodeError:
+            logger.warning("Failed to parse belief synthesis JSON")
+        return []
+
+    async def copilot_reply(
+        self,
+        message: str,
+        context: str,
+        history: str,
+        epistemic_instructions: str = "",
+    ) -> str:
         if not self.available:
             return (
                 "Copilot is running in offline mode. Configure GROQ_API_KEY for AI responses. "
                 f"You asked: {message}"
             )
+        system = (
+            "You are Consilium Copilot, an AI assistant for project meetings and tasks. "
+            "Weight sources by network type and confidence. "
+            "State uncertainty when confidence is below 0.65. "
+            "Cite provenance when making predictions.\n"
+        )
+        if epistemic_instructions:
+            system += f"{epistemic_instructions}\n"
+        system += f"Workspace context:\n{context}\n\nConversation history:\n{history}"
         return await self.chat_completion(
             [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are Consilium Copilot, an AI assistant for project meetings and tasks. "
-                        f"Workspace context:\n{context}\n\nConversation history:\n{history}"
-                    ),
-                },
+                {"role": "system", "content": system},
                 {"role": "user", "content": message},
             ]
         )

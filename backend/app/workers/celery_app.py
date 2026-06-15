@@ -26,7 +26,7 @@ celery_app.conf.update(
     beat_schedule={
         "weekly-reflect": {
             "task": "app.workers.tasks.extraction.weekly_reflect",
-            "schedule": crontab(hour=2, minute=0, day_of_week=1),
+            "schedule": crontab(hour=2, minute=0, day_of_week=0),
         },
     },
 )
