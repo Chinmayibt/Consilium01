@@ -1,10 +1,10 @@
 import hashlib
 import hmac
-from typing import Optional
+from typing import List, Optional
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.utils.helpers import extract_task_keys
+from app.services.task_key import extract_task_keys
 
 logger = get_logger(__name__)
 
@@ -23,17 +23,25 @@ def get_webhook_secret(workspace_secret: Optional[str] = None) -> str:
     return workspace_secret or settings.github_webhook_secret or ""
 
 
-def parse_task_key_from_payload(payload: dict) -> Optional[str]:
-    text_parts = []
+def parse_task_key_from_payload(payload: dict, event_type: str = "") -> Optional[str]:
+    keys = parse_task_keys_from_payload(payload, event_type)
+    return keys[0] if keys else None
+
+
+def parse_task_keys_from_payload(payload: dict, event_type: str = "") -> List[str]:
+    text_parts: List[str] = []
+    if event_type == "check_run":
+        check_run = payload.get("check_run", {})
+        text_parts.extend([check_run.get("name", ""), check_run.get("output", {}).get("title", "") or ""])
     if "pull_request" in payload:
         pr = payload["pull_request"]
         text_parts.extend([pr.get("title", ""), pr.get("body", "") or ""])
     if "head_commit" in payload:
         commit = payload["head_commit"]
         text_parts.extend([commit.get("message", "")])
-    combined = " ".join(text_parts)
-    keys = extract_task_keys(combined)
-    return keys[0] if keys else None
+    for c in payload.get("commits") or []:
+        text_parts.append(c.get("message", "") or "")
+    return extract_task_keys(" ".join(text_parts))
 
 
 def is_pr_merged(payload: dict) -> bool:
@@ -44,6 +52,14 @@ def is_pr_merged(payload: dict) -> bool:
 
 
 def get_ci_status(payload: dict) -> str:
+    if payload.get("workflow_run"):
+        wr = payload["workflow_run"]
+        conclusion = (wr.get("conclusion") or "").strip().lower()
+        if conclusion == "success":
+            return "passed"
+        if conclusion == "failure":
+            return "failed"
+        return conclusion or "pending"
     check_run = payload.get("check_run", {})
     conclusion = check_run.get("conclusion")
     if conclusion == "success":

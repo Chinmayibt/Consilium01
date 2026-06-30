@@ -45,6 +45,10 @@ export async function cancelMeeting(meetingId: string): Promise<Meeting> {
   return mapMeeting(data);
 }
 
+export async function deleteMeeting(meetingId: string): Promise<{ message: string }> {
+  return apiFetch<{ message: string }>(`/meetings/${meetingId}`, { method: "DELETE" });
+}
+
 export async function joinAttendance(meetingId: string): Promise<Meeting> {
   const data = await apiFetch<Record<string, unknown>>(`/meetings/${meetingId}/attendance/join`, { method: "POST" });
   return mapMeeting(data);

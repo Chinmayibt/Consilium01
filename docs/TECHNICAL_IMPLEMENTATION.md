@@ -518,6 +518,17 @@ API base: `{HINDSIGHT_BASE_URL}/v1/banks/{bank_id}/...`
 5. Reject → pop from Redis + `task.memory_status = rejected`
 6. Tasks appear on Kanban immediately; staging only gates Hindsight retain
 
+#### Retrieval and ranking
+
+Hindsight `/recall` performs multi-modal retrieval (semantic, lexical, graph, temporal) server-side. Client-side `recall_with_epistemics` applies **epistemic re-ranking** (`confidence × network weight`), not reciprocal rank fusion (RRF). This is intentional layering: fusion happens in Hindsight; Consilium adds trust-aware weighting for context injection.
+
+#### Reflect provenance and dedup
+
+`_run_reflect_for_workspace` (weekly + manual reflect) synthesizes opinions via Groq and retains them with:
+
+- `derived_from` — experience keys (`id`, `memory_id`, or content hash) used as synthesis input
+- `reflected_experience_keys` on `ReflectLog` — local dedup so repeat reflect runs skip already-processed experiences
+
 #### Epistemic recall
 
 `recall_with_epistemics` returns weighted context used in:

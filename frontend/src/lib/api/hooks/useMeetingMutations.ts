@@ -39,5 +39,10 @@ export function useMeetingMutations(workspaceId: string) {
     onSuccess: (_, meetingId) => invalidate(meetingId),
   });
 
-  return { create, start, stop, cancel, reprocess };
+  const remove = useMutation({
+    mutationFn: (meetingId: string) => meetingApi.deleteMeeting(meetingId),
+    onSuccess: (_, meetingId) => invalidate(meetingId),
+  });
+
+  return { create, start, stop, cancel, reprocess, remove };
 }

@@ -287,6 +287,11 @@ class HindsightService:
         networks: Optional[List[str]] = None,
         top_k: int = 5,
     ) -> List[Dict[str, Any]]:
+        """Recall and re-rank by epistemic weight (confidence × network).
+
+        Hindsight /recall performs multi-modal fusion server-side; this method
+        applies client-side epistemic re-ranking, not RRF.
+        """
         recall = await self.recall_context(workspace_id, query, networks=networks, top_k=top_k)
         if recall.get("message") and not recall.get("results"):
             return []
@@ -314,6 +319,34 @@ class HindsightService:
         if networks:
             body["types"] = networks
         return await self._request("POST", f"/v1/banks/{bank_id}/reflect", body)
+
+    @staticmethod
+    def experience_key(item: dict) -> str:
+        """Stable key for an experience (id, memory_id, or content hash)."""
+        return str(
+            item.get("id")
+            or item.get("memory_id")
+            or content_hash(item.get("text", ""))
+        )
+
+    async def get_reflected_keys(self, workspace_id: str) -> set[str]:
+        """Union of experience keys already processed by reflect for this workspace."""
+        from beanie import PydanticObjectId  # pyright: ignore[reportMissingImports]
+
+        from app.models.hindsight_staging_audit import ReflectLog
+
+        logs = await ReflectLog.find(
+            ReflectLog.workspace_id == PydanticObjectId(workspace_id)
+        ).to_list()
+        keys: set[str] = set()
+        for log in logs:
+            for key in log.reflected_experience_keys or []:
+                keys.add(key)
+        return keys
+
+    def filter_unreflected(self, experiences: list, reflected_keys: set) -> list:
+        """Return experiences not yet reflected."""
+        return [e for e in experiences if self.experience_key(e) not in reflected_keys]
 
 
 hindsight_service = HindsightService()

@@ -25,6 +25,7 @@ class ReflectLog(Document, AuditMixin):
     opinion_ids: List[str] = Field(default_factory=list)
     observation_id: Optional[str] = None
     experience_count: int = 0
+    reflected_experience_keys: List[str] = Field(default_factory=list)
     generated_at: datetime = Field(default_factory=utcnow)
     prompt: str = ""
 

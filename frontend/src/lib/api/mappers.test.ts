@@ -20,15 +20,14 @@ describe("api mappers", () => {
       priority: "high",
       task_key: "MM-ABCD1234",
       is_auto_generated: true,
-      confidence: 0.72,
-      memory_status: "pending",
-      staging_id: "staging-1",
+      description_user_set: false,
+      description: "hidden auto text",
+      source_meeting_id: "m1",
     });
     expect(task.status).toBe("todo");
     expect(task.taskKey).toBe("MM-ABCD1234");
     expect(task.aiGenerated).toBe(true);
-    expect(task.confidence).toBe(0.72);
-    expect(task.memoryStatus).toBe("pending");
-    expect(task.stagingId).toBe("staging-1");
+    expect(task.description).toBeUndefined();
+    expect(task.sourceMeetingId).toBe("m1");
   });
 });

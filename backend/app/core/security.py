@@ -61,6 +61,6 @@ def generate_invite_code(length: int = 8) -> str:
 
 
 def generate_task_key() -> str:
-    alphabet = string.ascii_uppercase + string.digits
-    suffix = "".join(secrets.choice(alphabet) for _ in range(8))
-    return f"MM-{suffix}"
+    from app.services.task_key import generate_task_key_suffix, task_key_prefix
+
+    return f"{task_key_prefix()}-{generate_task_key_suffix()}"

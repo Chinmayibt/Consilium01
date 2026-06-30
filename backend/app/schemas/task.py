@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Optional
 
 from pydantic import BaseModel, Field
 
@@ -15,6 +15,11 @@ class GitEvidenceResponse(BaseModel):
     merged_by: Optional[str] = None
     ci_status: str = "unknown"
     ci_url: Optional[str] = None
+    github_ci_head_sha: Optional[str] = None
+    github_ci_conclusion: Optional[str] = None
+    github_ci_updated_at: Optional[datetime] = None
+    github_ci_workflow_url: Optional[str] = None
+    github_ci_workflow_run_id: Optional[int] = None
 
 
 class TaskCommentResponse(BaseModel):
@@ -28,6 +33,7 @@ class CreateTaskRequest(BaseModel):
     title: str = Field(min_length=1)
     description: str = ""
     assignee_id: Optional[str] = None
+    assignee_name: Optional[str] = None
     status: str = "To Do"
     priority: str = "medium"
     due_date: Optional[datetime] = None
@@ -37,6 +43,7 @@ class UpdateTaskRequest(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     assignee_id: Optional[str] = None
+    assignee_name: Optional[str] = None
     status: Optional[str] = None
     priority: Optional[str] = None
     due_date: Optional[datetime] = None
@@ -56,6 +63,7 @@ class TaskResponse(ORMBase):
     id: str
     workspace_id: str
     meeting_id: Optional[str] = None
+    source_meeting_id: Optional[str] = None
     title: str
     description: str = ""
     assignee_id: Optional[str] = None
@@ -66,9 +74,8 @@ class TaskResponse(ORMBase):
     task_key: str
     is_auto_generated: bool = False
     confidence: float = 1.0
-    evidence: Optional[str] = None
-    staging_id: Optional[str] = None
-    memory_status: str = "pending"
+    description_user_set: bool = False
+    last_activity_at: Optional[datetime] = None
     git_evidence: GitEvidenceResponse = Field(default_factory=GitEvidenceResponse)
     blocker_reason: Optional[str] = None
     comments: List[TaskCommentResponse] = Field(default_factory=list)
@@ -77,5 +84,6 @@ class TaskResponse(ORMBase):
 
 
 class ExtractTasksResponse(BaseModel):
-    job_id: str
     message: str
+    job_id: str = ""
+    result: Optional[dict] = None

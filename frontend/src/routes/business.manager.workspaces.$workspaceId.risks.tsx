@@ -42,7 +42,14 @@ function Page() {
               </div>
             </Card>
           ))}
-          {sorted.length === 0 && <p className="text-sm text-muted-foreground">No risks detected.</p>}
+          {sorted.length === 0 && (
+            <Card className="glass-card p-5">
+              <p className="text-sm text-muted-foreground">
+                No blocked tasks right now. Risks are derived from Kanban items in the Blockers column —
+                assign blocker notes on tasks or extract from meetings to surface issues here.
+              </p>
+            </Card>
+          )}
         </div>
       )}
     </DashboardLayout>

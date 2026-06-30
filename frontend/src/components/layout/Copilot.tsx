@@ -5,8 +5,10 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { sendCopilotMessage, sendCopilotFeedback, getCopilotHistory } from "@/lib/api/services/copilot";
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 export function Copilot({ workspaceId }: { workspaceId: string }) {
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -36,6 +38,10 @@ export function Copilot({ workspaceId }: { workspaceId: string }) {
     setLoading(true);
     try {
       const res = await sendCopilotMessage(workspaceId, userMsg);
+      if (res.kanban_refresh) {
+        qc.invalidateQueries({ queryKey: ["tasks", workspaceId] });
+        qc.invalidateQueries({ queryKey: ["kanban-review", workspaceId] });
+      }
       setMessages((m) => [...m, { role: "ai", text: res.content, id: res.message_id, recalled: res.hindsight_recalled }]);
     } catch {
       setMessages((m) => [...m, { role: "ai", text: "Sorry, I couldn't process that request. Please try again." }]);

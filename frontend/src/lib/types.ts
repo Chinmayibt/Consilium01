@@ -33,12 +33,19 @@ export interface Task {
   assignee?: { id: string; name: string; avatar: string };
   dueDate?: Date;
   aiGenerated?: boolean;
-  confidence?: number;
-  memoryStatus?: MemoryStatus;
-  stagingId?: string;
+  descriptionUserSet?: boolean;
+  sourceMeetingId?: string;
+  lastActivityAt?: Date;
   meetingId?: string;
   taskKey?: string;
   githubRef?: { repo: string; pr: number; ci: "passing" | "failing" | "pending" };
+  githubCi?: {
+    conclusion?: string;
+    updatedAt?: string;
+    workflowUrl?: string;
+    headSha?: string;
+  };
+  gitEvidenceLog?: Array<{ message?: string; event?: string; url?: string; actor?: string }>;
 }
 
 export interface Meeting {

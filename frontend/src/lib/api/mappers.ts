@@ -13,6 +13,7 @@ import type {
   Workspace,
 } from "../types";
 import { parseApiDate } from "../safe-dates";
+import { taskDescriptionForDisplay } from "../taskDescription";
 
 const STATUS_TO_FRONT: Record<string, TaskStatus> = {
   "To Do": "todo",
@@ -54,17 +55,34 @@ export function mapTask(raw: Record<string, unknown>): Task {
   const git = raw.git_evidence as Record<string, unknown> | undefined;
   let githubRef: Task["githubRef"];
   if (git?.pr_number) {
-    const ci = String(git.ci_status ?? "unknown");
+    const ci = String(git.ci_status ?? git.github_ci_conclusion ?? "unknown");
     githubRef = {
       repo: String(git.pr_url ?? "").split("/").slice(-2).join("/") || "repo",
       pr: Number(git.pr_number),
-      ci: ci === "passed" ? "passing" : ci === "failed" ? "failing" : "pending",
+      ci: ci === "passed" || ci === "success" ? "passing" : ci === "failed" || ci === "failure" ? "failing" : "pending",
     };
   }
+  const githubCi =
+    git?.github_ci_conclusion || git?.github_ci_updated_at
+      ? {
+          conclusion: git.github_ci_conclusion ? String(git.github_ci_conclusion) : String(git.ci_status ?? ""),
+          updatedAt: git.github_ci_updated_at ? String(git.github_ci_updated_at) : undefined,
+          workflowUrl: git.github_ci_workflow_url ? String(git.github_ci_workflow_url) : undefined,
+          headSha: git.github_ci_head_sha ? String(git.github_ci_head_sha) : undefined,
+        }
+      : undefined;
+  const gitLog = Array.isArray(git?.log) ? (git.log as Array<Record<string, unknown>>) : [];
+  const isAuto = Boolean(raw.is_auto_generated);
+  const descUserSet = Boolean(raw.description_user_set);
+  const displayDesc = taskDescriptionForDisplay(
+    raw.description ? String(raw.description) : null,
+    isAuto,
+    descUserSet,
+  );
   return {
     id: String(raw.id),
     title: String(raw.title),
-    description: raw.description ? String(raw.description) : undefined,
+    description: displayDesc ?? undefined,
     status: mapTaskStatus(String(raw.status)),
     priority: String(raw.priority ?? "medium") as Priority,
     assignee: raw.assignee_id
@@ -73,17 +91,32 @@ export function mapTask(raw: Record<string, unknown>): Task {
           name: String(raw.assignee_name ?? "Unknown"),
           avatar: avatarUrl(String(raw.assignee_name ?? "user")),
         }
-      : undefined,
+      : raw.assignee_name
+        ? {
+            id: "",
+            name: String(raw.assignee_name),
+            avatar: avatarUrl(String(raw.assignee_name)),
+          }
+        : undefined,
     dueDate: raw.due_date ? new Date(String(raw.due_date)) : undefined,
-    aiGenerated: Boolean(raw.is_auto_generated),
-    confidence: raw.confidence != null ? Number(raw.confidence) : undefined,
-    memoryStatus: raw.memory_status
-      ? (String(raw.memory_status) as Task["memoryStatus"])
-      : undefined,
-    stagingId: raw.staging_id ? String(raw.staging_id) : undefined,
+    aiGenerated: isAuto,
+    descriptionUserSet: descUserSet,
+    sourceMeetingId: raw.source_meeting_id
+      ? String(raw.source_meeting_id)
+      : raw.meeting_id
+        ? String(raw.meeting_id)
+        : undefined,
+    lastActivityAt: raw.last_activity_at ? new Date(String(raw.last_activity_at)) : undefined,
     meetingId: raw.meeting_id ? String(raw.meeting_id) : undefined,
     taskKey: raw.task_key ? String(raw.task_key) : undefined,
     githubRef,
+    githubCi,
+    gitEvidenceLog: gitLog.map((e) => ({
+      message: e.message ? String(e.message) : undefined,
+      event: e.event ? String(e.event) : undefined,
+      url: e.url ? String(e.url) : undefined,
+      actor: e.actor ? String(e.actor) : undefined,
+    })),
   };
 }
 

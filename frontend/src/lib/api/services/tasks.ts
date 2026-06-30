@@ -15,8 +15,43 @@ export async function moveTask(taskId: string, status: TaskStatus): Promise<Task
   return mapTask(data);
 }
 
-export async function extractTasks(workspaceId: string): Promise<{ job_id: string; message: string }> {
+export interface ExtractTasksResponse {
+  message: string;
+  job_id?: string;
+  result?: {
+    meetings?: number;
+    created?: number;
+    updated?: number;
+    review_required?: number;
+    deleted?: number;
+  };
+}
+
+export async function extractTasks(workspaceId: string): Promise<ExtractTasksResponse> {
   return apiFetch(`/workspaces/${workspaceId}/tasks/extract`, { method: "POST" });
+}
+
+export interface UpdateTaskPayload {
+  title?: string;
+  description?: string | null;
+  status?: TaskStatus;
+  priority?: string;
+  assignee_id?: string | null;
+  assignee_name?: string | null;
+  due_date?: string | null;
+  blocker_reason?: string | null;
+}
+
+export async function updateTask(taskId: string, data: UpdateTaskPayload): Promise<Task> {
+  const body: Record<string, unknown> = { ...data };
+  if (data.status) {
+    body.status = mapTaskStatusToApi(data.status);
+  }
+  const res = await apiFetch<Record<string, unknown>>(`/tasks/${taskId}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+  return mapTask(res);
 }
 
 export async function createTask(workspaceId: string, title: string): Promise<Task> {

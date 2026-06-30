@@ -11,6 +11,7 @@ class WorkspaceMemberResponse(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
     role: str  # lead | member — frontend maps lead -> manager
+    skills: List[str] = Field(default_factory=list)
     joined_at: datetime
 
 

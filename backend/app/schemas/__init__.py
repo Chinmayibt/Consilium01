@@ -21,7 +21,13 @@ from app.schemas.copilot import (
     CopilotMessageResponse,
 )
 from app.schemas.document import DocumentResponse
-from app.schemas.github import GitHubConnectRequest, GitHubStatusResponse, GitHubValidateResponse
+from app.schemas.github import (
+    GitHubConnectRequest,
+    GitHubRepoResponse,
+    GitHubRepoSelectionRequest,
+    GitHubStatusResponse,
+    GitHubValidateResponse,
+)
 from app.schemas.meeting import (
     CreateMeetingRequest,
     MeetingAttendeeResponse,

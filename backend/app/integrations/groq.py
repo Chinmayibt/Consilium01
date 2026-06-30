@@ -98,7 +98,7 @@ Transcript:
 
     async def suggest_status_moves(self, transcript: str, tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         prompt = f"""Given the latest meeting transcript and current tasks, suggest status changes.
-Return JSON array with: task_id, new_status, evidence (verbatim quote from transcript).
+Return JSON array with: task_id, new_status, evidence (verbatim quote from transcript), confidence (0.0-1.0), speaker (who said it if known).
 Only suggest changes with clear transcript evidence.
 
 Tasks: {json.dumps(tasks)}
@@ -118,6 +118,55 @@ Transcript: {transcript}
         except json.JSONDecodeError:
             logger.warning("Failed to parse status move JSON")
         return []
+
+    async def board_sync_tasks(
+        self,
+        latest_transcript: str,
+        board_snapshot: List[Dict[str, Any]],
+        *,
+        latest_meeting_id: str = "",
+        reference_date: str = "",
+    ) -> Dict[str, Any]:
+        payload = {
+            "latest_meeting_id": latest_meeting_id,
+            "reference_date": reference_date,
+            "kanban_board": board_snapshot,
+            "latest_meeting_transcript": latest_transcript,
+        }
+        sys_prompt = """You are updating a Kanban board from the LATEST meeting only.
+Output ONE JSON object only:
+{
+  "task_updates": [
+    {
+      "task_id": "string",
+      "new_status": "todo" | "in_progress" | "in_review" | "done" | "blockers",
+      "due_date": "YYYY-MM-DD" | null,
+      "blockers": ["string"],
+      "transcript_evidence": "verbatim excerpt from latest_meeting_transcript",
+      "confidence": 0.0-1.0
+    }
+  ],
+  "informal_action_items": ["string"]
+}
+transcript_evidence MUST be copied verbatim. If you cannot quote it, omit the update."""
+        raw = await self.chat_completion(
+            [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+            ],
+            max_tokens=self.settings.task_automation_board_sync_max_tokens,
+            temperature=0.1,
+        )
+        try:
+            start = raw.find("{")
+            end = raw.rfind("}") + 1
+            if start >= 0 and end > start:
+                data = json.loads(raw[start:end])
+                if isinstance(data, dict):
+                    return data
+        except json.JSONDecodeError:
+            logger.warning("Failed to parse board sync JSON")
+        return {"task_updates": [], "informal_action_items": []}
 
     async def summarize_meeting(self, transcript: str) -> Dict[str, Any]:
         if not self.available:

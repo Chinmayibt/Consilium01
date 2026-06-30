@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { PageHeader } from "@/components/PageHeader";
@@ -18,18 +18,30 @@ import { useTasks } from "@/lib/api/hooks/useTasks";
 import { getAccessToken, formatApiError } from "@/lib/api/client";
 import { startDesktopAgent, stopDesktopAgent, DAEMON_START_CMD } from "@/lib/desktopAgent";
 import { sendCopilotMessage } from "@/lib/api/services/copilot";
-import { ArrowLeft, ExternalLink, Loader2, Send, Sparkles, Square } from "lucide-react";
+import { ArrowLeft, ExternalLink, Loader2, Send, Sparkles, Square, Trash2 } from "lucide-react";
 import { formatTranscriptText } from "@/lib/api/mappers";
 import { safeFormatDate } from "@/lib/safe-dates";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 
 export const Route = createFileRoute("/business/manager/workspaces/$workspaceId/meeting/$meetingId")({ component: Page });
 
 function Page() {
   const { workspaceId, meetingId } = Route.useParams();
+  const navigate = useNavigate();
   const { data: meeting, isLoading, isError, refetch } = useMeeting(meetingId);
   const { data: tasks = [] } = useTasks(workspaceId);
-  const { start, stop, cancel, reprocess } = useMeetingMutations(workspaceId);
+  const { start, stop, cancel, reprocess, remove } = useMeetingMutations(workspaceId);
   const meetingTasks = tasks.filter((t) => t.meetingId === meetingId);
   const isLive = meeting?.status === "live";
   const isReady = meeting?.status === "ready";
@@ -96,7 +108,7 @@ function Page() {
     try {
       await stop.mutateAsync(meetingId);
       await stopDesktopAgent();
-      toast.success("Meeting ended — generating summary…");
+      toast.success("Meeting ended — summary and Kanban tasks are syncing…");
     } catch (err) {
       toast.error(formatApiError(err, "Could not stop meeting"));
     }
@@ -124,6 +136,19 @@ function Page() {
       toast.success("Summary and tasks regenerated");
     } catch (err) {
       toast.error(formatApiError(err, "Could not regenerate summary"));
+    }
+  };
+
+  const onDelete = async () => {
+    try {
+      if (isLive) {
+        await stopDesktopAgent();
+      }
+      const res = await remove.mutateAsync(meetingId);
+      toast.success(res.message ?? "Meeting deleted");
+      navigate({ to: `/business/manager/workspaces/${workspaceId}/meetings` });
+    } catch (err) {
+      toast.error(formatApiError(err, "Could not delete meeting"));
     }
   };
 
@@ -204,6 +229,39 @@ function Page() {
                 <Square size={14} /> Stop meeting
               </Button>
             )}
+            {!isLive && (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="rounded-xl text-destructive hover:text-destructive"
+                    disabled={remove.isPending}
+                  >
+                    {remove.isPending ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                    Delete
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Delete {meeting.title}?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This removes the meeting and all related tasks, transcript, summary, and
+                      pending agent or memory reviews from the project. This cannot be undone.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      onClick={onDelete}
+                    >
+                      Delete meeting
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            )}
           </div>
         }
       />
@@ -267,7 +325,7 @@ function Page() {
                 {(meeting.actionItems ?? []).map((item, i) => (
                   <p key={i} className="text-sm text-muted-foreground">• {item}</p>
                 ))}
-                {meetingTasks.map((t) => <TaskCard key={t.id} task={t} />)}
+                {meetingTasks.map((t) => <TaskCard key={t.id} task={t} workspaceId={workspaceId} />)}
                 {meetingTasks.length === 0 && !(meeting.actionItems?.length) && (
                   <div className="text-sm text-muted-foreground">No action items extracted yet.</div>
                 )}

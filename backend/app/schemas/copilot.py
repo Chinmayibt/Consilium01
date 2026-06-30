@@ -24,6 +24,7 @@ class CopilotMessageResponse(BaseModel):
     citations: List[CopilotCitation] = Field(default_factory=list)
     hindsight_recalled: bool = False
     timestamp: datetime
+    kanban_refresh: Optional[dict] = None
 
 
 class CopilotFeedbackRequest(BaseModel):

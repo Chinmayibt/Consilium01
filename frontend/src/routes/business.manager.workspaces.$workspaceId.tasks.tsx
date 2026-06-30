@@ -26,7 +26,7 @@ function Page() {
         </TabsList>
       </Tabs>
       <div className="mt-4 grid gap-3 md:grid-cols-2">
-        {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : filtered.map((t) => <TaskCard key={t.id} task={t} />)}
+        {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : filtered.map((t) => <TaskCard key={t.id} task={t} workspaceId={workspaceId} />)}
       </div>
     </DashboardLayout>
   );

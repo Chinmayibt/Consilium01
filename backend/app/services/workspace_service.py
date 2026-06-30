@@ -38,6 +38,7 @@ async def _member_responses(ws: Workspace) -> List[WorkspaceMemberResponse]:
                 name=user.name if user else None,
                 email=user.email if user else None,
                 role=m.role.value,
+                skills=list(user.skills or []) if user else [],
                 joined_at=m.joined_at,
             )
         )
@@ -64,7 +65,7 @@ async def _workspace_response(ws: Workspace, user_id: Optional[PydanticObjectId]
         meeting_count=meeting_count,
         members=await _member_responses(ws),
         github_repo=ws.github_repo,
-        github_connected=bool(ws.github_app_installation_id),
+        github_connected=bool(ws.github_access_token or ws.github_app_installation_id or ws.github_repo),
         settings=_settings_response(ws),
         created_at=ws.created_at,
         updated_at=ws.updated_at,

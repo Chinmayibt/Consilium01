@@ -35,6 +35,11 @@ class Workspace(Document, AuditMixin):
     github_repo: Optional[str] = None
     github_app_installation_id: Optional[str] = None
     github_webhook_secret: Optional[str] = None
+    github_access_token: Optional[str] = None
+    github_user_login: Optional[str] = None
+    github_webhook_enabled: bool = False
+    github_webhook_last_event: Optional[str] = None
+    github_webhook_last_at: Optional[datetime] = None
     settings: WorkspaceSettings = Field(default_factory=WorkspaceSettings)
 
     class Settings:

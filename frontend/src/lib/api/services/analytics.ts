@@ -58,7 +58,7 @@ export async function fetchTeam(workspaceId: string): Promise<Member[]> {
   const ws = await apiFetch<Record<string, unknown>>(`/workspaces/${workspaceId}`);
   const members = (ws.members as Record<string, unknown>[]) ?? [];
   const allTasks = await apiFetch<Record<string, unknown>[]>(`/workspaces/${workspaceId}/tasks`);
-  return members.map((m) => {
+    return members.map((m) => {
     const uid = String(m.user_id);
     const assigned = allTasks.filter((t) => String(t.assignee_id) === uid).length;
     const completed = allTasks.filter(
@@ -69,7 +69,8 @@ export async function fetchTeam(workspaceId: string): Promise<Member[]> {
       id: uid,
       name: m.name,
       email: m.email,
-      tasks_assigned: assigned || 1,
+      skills: m.skills,
+      tasks_assigned: assigned,
       tasks_completed: completed,
       role: m.role === "lead" ? "Tech Lead" : "Member",
     });

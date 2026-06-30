@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis.aioredis
 import pytest
@@ -51,6 +51,7 @@ def test_uncertainty_band() -> None:
 @pytest.mark.asyncio
 async def test_hindsight_unavailable_without_key() -> None:
     service = HindsightService()
+    service.settings = MagicMock(hindsight_api_key="")
     with pytest.raises(HindsightUnavailableError):
         await service.retain_world("ws1", "test content")
 
@@ -176,44 +177,102 @@ async def test_auto_retain_high_confidence(patch_redis) -> None:
     assert await service.staging.get(low_sid) is not None
 
 
+
+def test_experience_key_prefers_id() -> None:
+    service = HindsightService()
+    assert service.experience_key({"id": "exp-1", "text": "hello"}) == "exp-1"
+    assert service.experience_key({"memory_id": "mem-2", "text": "hello"}) == "mem-2"
+    key_from_hash = service.experience_key({"text": "no id here"})
+    assert key_from_hash != "no id here"
+    assert len(key_from_hash) == 64  # sha256 hex
+
+
+def test_filter_unreflected() -> None:
+    service = HindsightService()
+    experiences = [
+        {"id": "a", "text": "first"},
+        {"id": "b", "text": "second"},
+        {"text": "third"},
+    ]
+    reflected = {service.experience_key(experiences[0])}
+    filtered = service.filter_unreflected(experiences, reflected)
+    assert len(filtered) == 2
+    assert filtered[0]["id"] == "b"
+
+
 @pytest.mark.asyncio
-async def test_extraction_sets_memory_status_and_staging(
-    client, auth_headers: dict,
-) -> None:
-    ws = await client.post("/api/workspaces", json={"name": "Memory WS"}, headers=auth_headers)
-    ws_id = ws.json()["id"]
-    create = await client.post(
-        f"/api/workspaces/{ws_id}/meetings",
-        json={"title": "Memory test"},
-        headers=auth_headers,
-    )
-    meeting_id = create.json()["id"]
-    await client.post(f"/api/meetings/{meeting_id}/start", headers=auth_headers)
-
-    from app.services.meeting_service import meeting_service
-    from app.workers.tasks.extraction import _extract_tasks_for_meeting
-
-    await meeting_service.append_transcript_chunk(
-        meeting_id,
-        {"text": "Alice will complete the API migration by Friday."},
-    )
-
-    with patch.object(HindsightService, "recall_with_epistemics", AsyncMock(return_value=[])), patch.object(
-        HindsightService,
-        "stage_experience",
-        AsyncMock(return_value="staging-test-id"),
-    ), patch.object(
-        HindsightService,
-        "auto_retain_high_confidence",
-        AsyncMock(return_value=[]),
-    ):
-        created = await _extract_tasks_for_meeting(meeting_id)
-        assert created >= 1
-
+async def test_get_reflected_keys_union() -> None:
     from beanie import PydanticObjectId
-    from app.models.task import MemoryStatus, Task
 
-    tasks = await Task.find(Task.meeting_id == PydanticObjectId(meeting_id)).to_list()
-    assert len(tasks) >= 1
-    assert tasks[0].staging_id == "staging-test-id"
-    assert tasks[0].memory_status == MemoryStatus.PENDING
+    from app.models.hindsight_staging_audit import ReflectLog
+
+    ws_id = PydanticObjectId()
+    await ReflectLog(
+        workspace_id=ws_id,
+        reflected_experience_keys=["key-a", "key-b"],
+        created_by="test",
+    ).insert()
+    await ReflectLog(
+        workspace_id=ws_id,
+        reflected_experience_keys=["key-b", "key-c"],
+        created_by="test",
+    ).insert()
+
+    service = HindsightService()
+    keys = await service.get_reflected_keys(str(ws_id))
+    assert keys == {"key-a", "key-b", "key-c"}
+
+
+@pytest.mark.asyncio
+async def test_run_reflect_opinion_metadata() -> None:
+    from beanie import PydanticObjectId
+
+    from app.hindsight.service import hindsight_service
+    from app.models.workspace import Workspace, WorkspaceMember, WorkspaceRole
+    from app.workers.tasks.extraction import _run_reflect_for_workspace
+
+    user_id = PydanticObjectId()
+    ws = await Workspace(
+        name="Reflect WS",
+        slug="reflect-ws-test",
+        invite_code="hash",
+        invite_code_raw="RAW",
+        members=[WorkspaceMember(user_id=user_id, role=WorkspaceRole.LEAD)],
+        created_by=str(user_id),
+    ).insert()
+    workspace_id = str(ws.id)
+
+    experiences = [{"id": f"exp-{i}", "text": f"Experience {i}"} for i in range(6)]
+    opinion_calls: list[dict] = []
+
+    async def fake_retain_opinion(ws_id, content, metadata=None):
+        opinion_calls.append(metadata or {})
+        return {"id": f"op-{len(opinion_calls)}"}
+
+    with (
+        patch.object(hindsight_service, "reflect_workspace", AsyncMock(return_value={"response": "summary"})),
+        patch.object(hindsight_service, "retain_observation", AsyncMock(return_value={"id": "obs-1"})),
+        patch.object(hindsight_service, "recall_with_epistemics", AsyncMock(return_value=experiences)),
+        patch.object(hindsight_service, "get_reflected_keys", AsyncMock(return_value=set())),
+        patch.object(hindsight_service, "retain_opinion", fake_retain_opinion),
+        patch("app.integrations.groq.GroqLLMService") as mock_llm_cls,
+    ):
+        mock_llm_cls.return_value.synthesize_beliefs = AsyncMock(
+            return_value=[{"content": "Team underestimates API work", "confidence": 0.8, "type": "team_behavior"}]
+        )
+        result = await _run_reflect_for_workspace(
+            workspace_id,
+            prompt="test reflect",
+            log_created_by="manual",
+        )
+
+    assert result.get("error") is None
+    assert len(opinion_calls) == 1
+    assert opinion_calls[0]["derived_from"] == [f"exp-{i}" for i in range(6)]
+    assert opinion_calls[0]["source_count"] == 6
+
+    from app.models.hindsight_staging_audit import ReflectLog
+
+    logs = await ReflectLog.find(ReflectLog.workspace_id == ws.id).to_list()
+    assert len(logs) == 1
+    assert logs[0].reflected_experience_keys == [f"exp-{i}" for i in range(6)]

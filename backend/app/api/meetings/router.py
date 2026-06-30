@@ -53,7 +53,11 @@ async def update_meeting(
 async def delete_meeting(
     meeting_id: str, user: User = Depends(get_current_user)
 ) -> MessageResponse:
-    await meeting_service.delete(meeting_id, user.id)
+    removed_tasks = await meeting_service.delete(meeting_id, user.id)
+    if removed_tasks:
+        return MessageResponse(
+            message=f"Meeting deleted ({removed_tasks} related task{'s' if removed_tasks != 1 else ''} removed)"
+        )
     return MessageResponse(message="Meeting deleted")
 
 

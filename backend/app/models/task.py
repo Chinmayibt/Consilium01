@@ -29,6 +29,16 @@ class MemoryStatus(str, Enum):
     REJECTED = "rejected"
 
 
+class GitEvidenceEntry(BaseModel):
+    source: str = "github"
+    event: str = ""
+    sha: str = ""
+    url: str = ""
+    actor: str = ""
+    message: str = ""
+    at: Optional[datetime] = None
+
+
 class GitEvidence(BaseModel):
     pr_number: Optional[int] = None
     pr_url: Optional[str] = None
@@ -38,6 +48,12 @@ class GitEvidence(BaseModel):
     merged_by: Optional[str] = None
     ci_status: str = "unknown"
     ci_url: Optional[str] = None
+    github_ci_head_sha: Optional[str] = None
+    github_ci_conclusion: Optional[str] = None
+    github_ci_updated_at: Optional[datetime] = None
+    github_ci_workflow_url: Optional[str] = None
+    github_ci_workflow_run_id: Optional[int] = None
+    log: List[GitEvidenceEntry] = Field(default_factory=list)
 
 
 class TaskComment(BaseModel):
@@ -57,9 +73,11 @@ class TaskHistoryEntry(BaseModel):
 class Task(Document, AuditMixin):
     workspace_id: PydanticObjectId
     meeting_id: Optional[PydanticObjectId] = None
+    source_meeting_id: Optional[PydanticObjectId] = None
     title: str
     description: str = ""
     assignee: Optional[PydanticObjectId] = None
+    assignee_name: Optional[str] = None
     status: TaskStatus = TaskStatus.TODO
     priority: TaskPriority = TaskPriority.MEDIUM
     due_date: Optional[datetime] = None
@@ -72,6 +90,9 @@ class Task(Document, AuditMixin):
     memory_status: MemoryStatus = MemoryStatus.PENDING
     git_evidence: GitEvidence = Field(default_factory=GitEvidence)
     blocker_reason: Optional[str] = None
+    synced_from_meeting_ids: List[str] = Field(default_factory=list)
+    last_activity_at: Optional[datetime] = None
+    description_user_set: bool = False
     comments: List[TaskComment] = Field(default_factory=list)
     history: List[TaskHistoryEntry] = Field(default_factory=list)
 

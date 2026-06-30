@@ -1,12 +1,24 @@
-import { Sparkles, GitPullRequest, CheckCircle2, AlertCircle, Clock, AlertTriangle } from "lucide-react";
+import { Sparkles, GitPullRequest, CheckCircle2, AlertCircle, Clock, ArrowUpRight } from "lucide-react";
 import { format } from "date-fns";
+import { Link } from "@tanstack/react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { PRIORITY_COLOR } from "@/lib/constants";
 import type { Task } from "@/lib/types";
+import { TaskGitReference } from "@/components/tasks/TaskGitReference";
 
-export function TaskCard({ task, onClick }: { task: Task; onClick?: () => void }) {
+export function TaskCard({
+  task,
+  workspaceId,
+  rolePrefix = "manager",
+  onClick,
+}: {
+  task: Task;
+  workspaceId?: string;
+  rolePrefix?: "manager" | "member";
+  onClick?: () => void;
+}) {
   const ciIcon = task.githubRef?.ci === "passing" ? CheckCircle2 : task.githubRef?.ci === "failing" ? AlertCircle : Clock;
   const CiIcon = ciIcon;
 
@@ -23,16 +35,6 @@ export function TaskCard({ task, onClick }: { task: Task; onClick?: () => void }
               <Sparkles size={10} /> AI
             </Badge>
           )}
-          {task.aiGenerated && task.memoryStatus === "pending" && (
-            <Badge variant="outline" className="gap-1 rounded-full border-warning/40 bg-warning/10 px-1.5 py-0 text-[10px] text-warning">
-              <AlertTriangle size={10} /> Needs review
-            </Badge>
-          )}
-          {task.aiGenerated && task.confidence != null && task.confidence < 0.9 && (
-            <Badge variant="secondary" className="rounded-full px-1.5 py-0 text-[10px]">
-              {Math.round(task.confidence * 100)}%
-            </Badge>
-          )}
         </div>
       </div>
 
@@ -46,6 +48,29 @@ export function TaskCard({ task, onClick }: { task: Task; onClick?: () => void }
             task.githubRef.ci === "pending" && "text-warning",
           )} />
         </div>
+      )}
+
+      <TaskGitReference
+        variant="card"
+        taskKey={task.taskKey}
+        gitEvidence={task.gitEvidenceLog}
+        githubCiConclusion={task.githubCi?.conclusion}
+        githubCiUpdatedAt={task.githubCi?.updatedAt}
+        githubCiWorkflowUrl={task.githubCi?.workflowUrl}
+        githubCiHeadSha={task.githubCi?.headSha}
+        commitTitle={task.title}
+      />
+
+      {task.aiGenerated && task.sourceMeetingId && workspaceId && (
+        <Link
+          to={`/business/${rolePrefix}/workspaces/$workspaceId/meeting/$meetingId`}
+          params={{ workspaceId, meetingId: task.sourceMeetingId }}
+          className="mt-2 flex items-center gap-1 text-[10px] text-primary hover:underline"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <ArrowUpRight size={10} />
+          From meeting
+        </Link>
       )}
 
       <div className="mt-3 flex items-center justify-between gap-2">

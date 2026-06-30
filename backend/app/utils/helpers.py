@@ -4,7 +4,10 @@ import secrets
 import string
 from typing import Optional
 
-TASK_KEY_PATTERN = re.compile(r"MM-[A-Z0-9]{8}")
+from app.services.task_key import extract_task_keys as _extract_task_keys
+from app.services.task_key import task_key_pattern
+
+TASK_KEY_PATTERN = task_key_pattern()
 
 
 def slugify(text: str) -> str:
@@ -19,7 +22,7 @@ def content_hash(content: str) -> str:
 
 
 def extract_task_keys(text: str) -> list[str]:
-    return TASK_KEY_PATTERN.findall(text)
+    return _extract_task_keys(text)
 
 
 def generate_unique_slug(base: str, existing_check) -> str:

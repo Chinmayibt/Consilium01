@@ -170,11 +170,85 @@ class MeetingService:
         await meeting.save()
         return await _meeting_response(meeting)
 
-    async def delete(self, meeting_id: str, user_id: PydanticObjectId) -> None:
+    async def delete(self, meeting_id: str, user_id: PydanticObjectId) -> int:
+        """Soft-delete meeting and related tasks plus hindsight staging."""
         meeting = await self._get_meeting(meeting_id)
         await require_workspace_lead(str(meeting.workspace_id), user_id)
+        if meeting.status == MeetingStatus.LIVE:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail="Stop the meeting before deleting it",
+            )
+        removed_tasks = await self._cascade_delete_related(meeting)
         meeting.soft_delete()
         await meeting.save()
+
+        workspace_id = str(meeting.workspace_id)
+        try:
+            from app.services.kanban_automation import rebuild_kanban_for_workspace
+
+            await rebuild_kanban_for_workspace(workspace_id, fresh=False)
+        except Exception:
+            logger.exception(
+                "Kanban rebuild failed after meeting delete",
+                extra={"meeting_id": str(meeting.id), "workspace_id": workspace_id},
+            )
+
+        return removed_tasks
+
+    async def _soft_delete_task(self, task, hindsight_service) -> None:
+        if task.staging_id:
+            try:
+                await hindsight_service.staging.pop(task.staging_id)
+            except Exception:
+                logger.exception(
+                    "Failed to remove hindsight staging for task",
+                    extra={"task_id": str(task.id), "staging_id": task.staging_id},
+                )
+        task.soft_delete()
+        await task.save()
+
+    async def _cascade_delete_related(self, meeting: Meeting) -> int:
+        from app.hindsight.service import hindsight_service
+        from app.models.task import Task
+
+        workspace_id = str(meeting.workspace_id)
+        meeting_id = str(meeting.id)
+        meeting_oid = meeting.id
+
+        tasks_by_meeting = await Task.find(
+            Task.meeting_id == meeting_oid,
+            Task.deleted_at == None,
+        ).to_list()
+        tasks_by_source = await Task.find(
+            Task.source_meeting_id == meeting_oid,
+            Task.deleted_at == None,
+        ).to_list()
+        tasks_by_sync = await Task.find(
+            Task.workspace_id == meeting.workspace_id,
+            Task.deleted_at == None,
+            Task.synced_from_meeting_ids == meeting_id,
+        ).to_list()
+
+        seen: set[str] = set()
+        removed = 0
+        for task in tasks_by_meeting + tasks_by_source + tasks_by_sync:
+            tid = str(task.id)
+            if tid in seen:
+                continue
+            seen.add(tid)
+            await self._soft_delete_task(task, hindsight_service)
+            removed += 1
+
+        try:
+            await hindsight_service.staging.clear_experiences(workspace_id, meeting_id)
+        except Exception:
+            logger.exception(
+                "Failed to clear hindsight staging for meeting",
+                extra={"meeting_id": meeting_id},
+            )
+
+        return removed
 
     async def start(self, meeting_id: str, user_id: PydanticObjectId) -> MeetingResponse:
         meeting = await self._get_meeting(meeting_id)
@@ -212,7 +286,7 @@ class MeetingService:
         meeting.updated_at = now
         await meeting.save()
 
-        self._schedule_artifact_processing(meeting_id)
+        await self._process_artifacts_sync(meeting_id)
 
         return await _meeting_response(meeting)
 
@@ -231,7 +305,7 @@ class MeetingService:
                 detail="Meeting has no transcript to process",
             )
         # Summary-only reprocess avoids duplicate task-extraction Groq calls (rate limits).
-        await self._process_artifacts_sync(meeting_id, include_tasks=False)
+        await self._process_artifacts_sync(meeting_id)
         meeting = await self._get_meeting(meeting_id)
         return MeetingSummaryResponse(
             summary=meeting.summary,
@@ -239,24 +313,13 @@ class MeetingService:
             key_decisions=meeting.key_decisions,
         )
 
-    def _schedule_artifact_processing(self, meeting_id: str) -> None:
-        async def _run() -> None:
-            logger.info("Processing meeting artifacts", extra={"meeting_id": meeting_id})
-            try:
-                await self._process_artifacts_sync(meeting_id, include_tasks=True)
-                logger.info("Meeting artifacts processed", extra={"meeting_id": meeting_id})
-            except Exception:
-                logger.exception("Meeting artifact processing failed", extra={"meeting_id": meeting_id})
-
-        asyncio.create_task(_run())
-
     _artifact_locks: dict[str, asyncio.Lock] = {}
 
-    async def _process_artifacts_sync(self, meeting_id: str, *, include_tasks: bool = True) -> None:
+    async def _process_artifacts_sync(self, meeting_id: str) -> None:
         lock = self._artifact_locks.setdefault(meeting_id, asyncio.Lock())
         async with lock:
             from app.workers.tasks.extraction import _process_meeting_artifacts
-            await _process_meeting_artifacts(meeting_id, include_tasks=include_tasks)
+            await _process_meeting_artifacts(meeting_id)
 
     async def upload(
         self, meeting_id: str, user_id: PydanticObjectId, file: UploadFile
@@ -282,7 +345,7 @@ class MeetingService:
         meeting.ended_at = datetime.now(timezone.utc)
         meeting.updated_at = datetime.now(timezone.utc)
         await meeting.save()
-        self._schedule_artifact_processing(meeting_id)
+        await self._process_artifacts_sync(meeting_id)
         return await _meeting_response(meeting)
 
     async def _upsert_attendee(self, meeting: Meeting, user_id: PydanticObjectId) -> None:

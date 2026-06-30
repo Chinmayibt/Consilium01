@@ -1,6 +1,7 @@
 from app.models.copilot_conversation import CopilotConversation
 from app.models.document import ProjectDocument
 from app.models.github_webhook_event import GitHubWebhookEvent
+from app.models.kanban_review import KanbanTaskReviewQueue
 from app.models.hindsight_staging_audit import HindsightStagingAudit, ReflectLog
 from app.models.meeting import Meeting
 from app.models.task import Task
@@ -17,6 +18,7 @@ ALL_MODELS = [
     CopilotConversation,
     HindsightStagingAudit,
     ReflectLog,
+    KanbanTaskReviewQueue,
 ]
 
 __all__ = [

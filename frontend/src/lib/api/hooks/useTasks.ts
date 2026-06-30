@@ -1,11 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import * as taskApi from "../services/tasks";
 
-export function useTasks(workspaceId: string) {
+export function useTasks(workspaceId: string, options?: { refetchInterval?: number | false }) {
   return useQuery({
     queryKey: ["tasks", workspaceId],
     queryFn: () => taskApi.listTasks(workspaceId),
     enabled: !!workspaceId,
+    refetchInterval: options?.refetchInterval,
   });
 }
 
@@ -23,7 +24,16 @@ export function useExtractTasks(workspaceId: string) {
   return useMutation({
     mutationFn: () => taskApi.extractTasks(workspaceId),
     onSuccess: () => {
-      setTimeout(() => qc.invalidateQueries({ queryKey: ["tasks", workspaceId] }), 2000);
+      qc.invalidateQueries({ queryKey: ["tasks", workspaceId] });
     },
+  });
+}
+
+export function useUpdateTask(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskId, data }: { taskId: string; data: taskApi.UpdateTaskPayload }) =>
+      taskApi.updateTask(taskId, data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["tasks", workspaceId] }),
   });
 }

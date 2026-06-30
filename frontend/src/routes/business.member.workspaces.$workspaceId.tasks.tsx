@@ -21,7 +21,7 @@ function Page() {
     <DashboardLayout role="member" workspaceId={workspaceId}>
       <PageHeader title="My tasks" description="Tasks assigned to you." />
       <div className="grid gap-3 md:grid-cols-2">
-        {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : display.map((t) => <TaskCard key={t.id} task={t} />)}
+        {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : display.map((t) => <TaskCard key={t.id} task={t} workspaceId={workspaceId} rolePrefix="member" />)}
       </div>
     </DashboardLayout>
   );

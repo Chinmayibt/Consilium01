@@ -7,6 +7,13 @@ export async function sendCopilotMessage(workspaceId: string, message: string, m
     content: string;
     hindsight_recalled: boolean;
     timestamp: string;
+    kanban_refresh?: {
+      meetings?: number;
+      created?: number;
+      updated?: number;
+      review_required?: number;
+      deleted?: number;
+    };
   }>(`/workspaces/${workspaceId}/copilot/chat`, {
     method: "POST",
     body: JSON.stringify({ message, meeting_id: meetingId }),

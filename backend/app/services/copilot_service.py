@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime, timezone
 
 from beanie import PydanticObjectId
+from fastapi import HTTPException
 
+from app.core.logging import get_logger
 from app.hindsight.service import HindsightUnavailableError, hindsight_service
 from app.integrations.groq import GroqLLMService
 from app.models.copilot_conversation import CopilotConversation, CopilotFeedback, CopilotMessage, CopilotRole
@@ -12,9 +14,26 @@ from app.schemas.copilot import (
     CopilotHistoryResponse,
     CopilotMessageResponse,
 )
-from app.services.permissions import require_workspace_member
+from app.services.permissions import require_workspace_member, require_workspace_lead
+
+logger = get_logger(__name__)
 
 PREFERENCE_KEYWORDS = ("prioritize", "prefer", "should i", "recommend", "suggest", "who should")
+
+KANBAN_REFRESH_KEYWORDS = (
+    "refresh tasks",
+    "sync kanban",
+    "extract tasks",
+    "update board",
+    "update kanban",
+    "sync tasks from meetings",
+    "refresh kanban",
+)
+
+
+def _wants_kanban_refresh(message: str) -> bool:
+    lower = message.lower()
+    return any(k in lower for k in KANBAN_REFRESH_KEYWORDS)
 
 
 def _networks_for_query(message: str) -> list[str]:
@@ -48,6 +67,18 @@ class CopilotService:
         conv.messages.append(
             CopilotMessage(role=CopilotRole.USER, content=data.message)
         )
+
+        kanban_refresh: dict | None = None
+        if _wants_kanban_refresh(data.message):
+            try:
+                await require_workspace_lead(workspace_id, user_id)
+                from app.services.kanban_automation import rebuild_kanban_for_workspace
+
+                kanban_refresh = await rebuild_kanban_for_workspace(workspace_id, fresh=False)
+            except HTTPException:
+                pass
+            except Exception:
+                logger.exception("Copilot kanban refresh failed", extra={"workspace_id": workspace_id})
 
         citations: list[CopilotCitation] = []
         hindsight_recalled = False
@@ -110,6 +141,14 @@ class CopilotService:
         reply = await self.llm.copilot_reply(
             data.message, context, history, epistemic_instructions=epistemic_instructions
         )
+        if kanban_refresh:
+            created = int(kanban_refresh.get("created") or 0)
+            updated = int(kanban_refresh.get("updated") or 0)
+            meetings = int(kanban_refresh.get("meetings") or 0)
+            refresh_line = (
+                f"\n\nRefreshed Kanban: {created} created, {updated} updated from {meetings} meeting(s)."
+            )
+            reply = f"{reply.rstrip()}{refresh_line}"
         msg_id = str(uuid.uuid4())
         conv.messages.append(
             CopilotMessage(
@@ -129,6 +168,7 @@ class CopilotService:
             citations=citations,
             hindsight_recalled=hindsight_recalled,
             timestamp=datetime.now(timezone.utc),
+            kanban_refresh=kanban_refresh,
         )
 
     async def feedback(

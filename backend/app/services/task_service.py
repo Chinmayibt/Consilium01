@@ -17,6 +17,7 @@ from app.schemas import (
     UpdateTaskRequest,
 )
 from app.services.permissions import get_workspace_or_404, require_workspace_lead, require_workspace_member
+from app.services.task_stale_detection import mark_stale_tasks_in_workspace
 
 
 STATUS_MAP = {s.value: s for s in TaskStatus}
@@ -24,23 +25,26 @@ PRIORITY_MAP = {p.value: p for p in TaskPriority}
 
 
 def _task_response(task: Task, assignee_name: Optional[str] = None) -> TaskResponse:
+    name = assignee_name
+    if not name and task.assignee_name:
+        name = task.assignee_name
     return TaskResponse(
         id=str(task.id),
         workspace_id=str(task.workspace_id),
         meeting_id=str(task.meeting_id) if task.meeting_id else None,
+        source_meeting_id=str(task.source_meeting_id or task.meeting_id or "") or None,
         title=task.title,
         description=task.description,
         assignee_id=str(task.assignee) if task.assignee else None,
-        assignee_name=assignee_name,
+        assignee_name=name,
         status=task.status.value,
         priority=task.priority.value,
         due_date=task.due_date,
         task_key=task.task_key,
         is_auto_generated=task.is_auto_generated,
         confidence=task.confidence,
-        evidence=task.evidence,
-        staging_id=task.staging_id,
-        memory_status=task.memory_status.value if hasattr(task.memory_status, "value") else str(task.memory_status),
+        description_user_set=task.description_user_set,
+        last_activity_at=task.last_activity_at or task.updated_at,
         git_evidence=task.git_evidence.model_dump(),
         blocker_reason=task.blocker_reason,
         comments=[
@@ -70,6 +74,7 @@ class TaskService:
         self, workspace_id: str, user_id: PydanticObjectId, role: str
     ) -> List[TaskResponse]:
         await require_workspace_member(workspace_id, user_id)
+        await mark_stale_tasks_in_workspace(workspace_id)
         filters = [
             Task.workspace_id == PydanticObjectId(workspace_id),
             Task.deleted_at == None,
@@ -83,7 +88,9 @@ class TaskService:
             name = None
             if t.assignee:
                 u = await User.get(t.assignee)
-                name = u.name if u else None
+                name = u.name if u else t.assignee_name
+            elif t.assignee_name:
+                name = t.assignee_name
             result.append(_task_response(t, name))
         return result
 
@@ -93,6 +100,7 @@ class TaskService:
         await require_workspace_member(workspace_id, user_id)
         status_val = STATUS_MAP.get(data.status, TaskStatus.TODO)
         priority_val = PRIORITY_MAP.get(data.priority, TaskPriority.MEDIUM)
+        now = datetime.now(timezone.utc)
         task = Task(
             workspace_id=PydanticObjectId(workspace_id),
             title=data.title,
@@ -102,6 +110,8 @@ class TaskService:
             priority=priority_val,
             due_date=data.due_date,
             task_key=await _unique_task_key(),
+            description_user_set=bool((data.description or "").strip()),
+            last_activity_at=now,
             created_by=str(user_id),
         )
         await task.insert()
@@ -113,18 +123,27 @@ class TaskService:
         name = None
         if task.assignee:
             u = await User.get(task.assignee)
-            name = u.name if u else None
+            name = u.name if u else task.assignee_name
         return _task_response(task, name)
 
     async def update(self, task_id: str, user_id: PydanticObjectId, data: UpdateTaskRequest) -> TaskResponse:
         task = await self._get_task(task_id)
         await require_workspace_member(str(task.workspace_id), user_id)
+        now = datetime.now(timezone.utc)
         if data.title:
             task.title = data.title
         if data.description is not None:
             task.description = data.description
+            task.description_user_set = True
         if data.assignee_id is not None:
             task.assignee = PydanticObjectId(data.assignee_id) if data.assignee_id else None
+            if data.assignee_id:
+                u = await User.get(PydanticObjectId(data.assignee_id))
+                task.assignee_name = u.name if u else task.assignee_name
+            else:
+                task.assignee_name = None
+        if data.assignee_name is not None:
+            task.assignee_name = data.assignee_name or None
         if data.status:
             task.status = STATUS_MAP.get(data.status, task.status)
         if data.priority:
@@ -133,7 +152,8 @@ class TaskService:
             task.due_date = data.due_date
         if data.blocker_reason is not None:
             task.blocker_reason = data.blocker_reason
-        task.updated_at = datetime.now(timezone.utc)
+        task.updated_at = now
+        task.last_activity_at = now
         await task.save()
         return _task_response(task)
 
@@ -161,7 +181,9 @@ class TaskService:
                 changed_by=user_id,
             )
         )
-        task.updated_at = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        task.updated_at = now
+        task.last_activity_at = now
         await task.save()
         return _task_response(task)
 
@@ -171,30 +193,38 @@ class TaskService:
         task = await self._get_task(task_id)
         await require_workspace_member(str(task.workspace_id), user_id)
         task.comments.append(TaskComment(text=data.text, author=user_id))
-        task.updated_at = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        task.updated_at = now
+        task.last_activity_at = now
         await task.save()
         u = await User.get(user_id)
         return _task_response(task, u.name if u else None)
 
     async def extract(self, workspace_id: str, user_id: PydanticObjectId) -> ExtractTasksResponse:
         await require_workspace_lead(workspace_id, user_id)
-        from app.workers.tasks.extraction import extract_tasks_pass1
-        result = extract_tasks_pass1.delay(workspace_id)
-        return ExtractTasksResponse(job_id=result.id, message="Task extraction started")
+        from app.services.kanban_automation import rebuild_kanban_for_workspace
+
+        result = await rebuild_kanban_for_workspace(workspace_id, fresh=True)
+        created = int(result.get("created") or 0)
+        updated = int(result.get("updated") or 0)
+        meetings = int(result.get("meetings") or 0)
+        return ExtractTasksResponse(
+            message=f"Kanban rebuilt from {meetings} meeting(s): {created} created, {updated} updated",
+            result=result,
+        )
 
     async def rebuild(self, workspace_id: str, user_id: PydanticObjectId) -> ExtractTasksResponse:
         await require_workspace_lead(workspace_id, user_id)
-        auto_tasks = await Task.find(
-            Task.workspace_id == PydanticObjectId(workspace_id),
-            Task.is_auto_generated == True,
-            Task.deleted_at == None,
-        ).to_list()
-        for t in auto_tasks:
-            t.soft_delete()
-            await t.save()
-        from app.workers.tasks.extraction import extract_tasks_pass1
-        result = extract_tasks_pass1.delay(workspace_id)
-        return ExtractTasksResponse(job_id=result.id, message="Rebuild started — auto tasks cleared")
+        from app.services.kanban_automation import rebuild_kanban_for_workspace
+
+        result = await rebuild_kanban_for_workspace(workspace_id, fresh=False)
+        created = int(result.get("created") or 0)
+        updated = int(result.get("updated") or 0)
+        meetings = int(result.get("meetings") or 0)
+        return ExtractTasksResponse(
+            message=f"Kanban synced from {meetings} meeting(s): {created} created, {updated} updated",
+            result=result,
+        )
 
     async def _get_task(self, task_id: str) -> Task:
         task = await Task.get(PydanticObjectId(task_id))
