@@ -3,7 +3,9 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { TaskManagerPage } from "@/components/tasks/TaskManagerPage";
 import { useAuth } from "@/lib/auth-context";
 
-export const Route = createFileRoute("/business/member/workspaces/$workspaceId/tasks")({ component: Page });
+export const Route = createFileRoute("/business/member/workspaces/$workspaceId/tasks")({
+  component: Page,
+});
 
 function Page() {
   const { workspaceId } = Route.useParams();

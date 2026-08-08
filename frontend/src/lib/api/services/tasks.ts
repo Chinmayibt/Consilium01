@@ -61,3 +61,7 @@ export async function createTask(workspaceId: string, title: string): Promise<Ta
   });
   return mapTask(data);
 }
+
+export async function deleteTask(taskId: string): Promise<void> {
+  await apiFetch<void>(`/tasks/${taskId}`, { method: "DELETE" });
+}

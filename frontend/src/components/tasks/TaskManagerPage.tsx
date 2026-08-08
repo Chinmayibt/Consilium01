@@ -56,7 +56,7 @@ import {
 import { PageHeader } from "@/components/PageHeader";
 import { TaskGitReference } from "@/components/tasks/TaskGitReference";
 import { cn } from "@/lib/utils";
-import { STATUS_LABELS, STATUS_ORDER, PRIORITY_COLOR } from "@/lib/constants";
+import { STATUS_LABELS, STATUS_ORDER, PRIORITY_COLOR, STATUS_ACCENT } from "@/lib/constants";
 import type { Priority, Task, TaskStatus } from "@/lib/types";
 import { useTasks, useCreateTask, useUpdateTask, useDeleteTask } from "@/lib/api/hooks/useTasks";
 import { taskDescriptionForDisplay } from "@/lib/taskDescription";
